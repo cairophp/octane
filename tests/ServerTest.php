@@ -191,6 +191,38 @@ final class ServerTest extends TestCase
         self::assertCount(4, array_unique($threads), 'the 4 requests at once did not each have a thread');
     }
 
+    public function testRequireFibersDoesNotStartAnAppFiberModeCannotRun(): void
+    {
+        $app = getenv('CAIRO_OCTANE_TEST_APP');
+        $binary = getenv('CAIRO_BINARY');
+        if (!$app || !$binary) {
+            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
+        }
+        $port = self::freePort();
+        $start = new Process(
+            [PHP_BINARY, 'artisan', 'octane:cairo', "--port={$port}", '--mode=fibers', '--require-fibers', "--binary={$binary}"],
+            $app,
+            ['CAIRO_OCTANE_TEST_UNSAFE' => '1'],
+            null,
+            30,
+        );
+        $status = $start->run();
+        $said = $start->getOutput() . $start->getErrorOutput();
+        self::assertSame(1, $status, $said);
+        self::assertStringContainsString('Fiber mode is not safe for this app', $said);
+        self::assertStringContainsString('unsafe_functions.php', $said);
+        self::assertStringContainsString('Not started', $said);
+        self::assertStringNotContainsString('Server running', $said);
+        self::assertFalse(@fsockopen('127.0.0.1', $port, $errno, $error, 0.2), 'a server listens although the start was refused');
+    }
+
+    public function testRequireFibersStartsAnAppFiberModeCanRun(): void
+    {
+        $this->start('fibers', '--require-fibers');
+        self::assertStringContainsString('(fibers mode)', self::$server->getOutput() . self::$server->getErrorOutput());
+        self::assertSame(['user' => 7], $this->json('/octane-test/login/7'));
+    }
+
     protected function tearDown(): void
     {
         self::$server?->stop(10);
