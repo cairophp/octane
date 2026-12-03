@@ -10,6 +10,12 @@ use Laravel\Octane\Facades\Octane;
 
 Route::get('/octane-test/hello', fn () => 'hello');
 
+// With CAIRO_OCTANE_TEST_UNSAFE the app does what fiber mode cannot run.
+if (getenv('CAIRO_OCTANE_TEST_UNSAFE')) {
+    require_once __DIR__ . '/Unsafe.php';
+    OctaneTestUnsafe::load();
+}
+
 // A user set in one request must not be seen by the next one.
 Route::get('/octane-test/login/{id}', function (int $id) {
     auth()->setUser(new GenericUser(['id' => $id]));

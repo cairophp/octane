@@ -17,6 +17,8 @@ final class ServerTest extends TestCase
 {
     private static ?Process $server = null;
     private static string $base = '';
+    /** @var array<string, string> more environment for the server and the check */
+    private array $env = [];
 
     /** @return array<string, array{0: string}> */
     public static function modes(): array
@@ -145,6 +147,50 @@ final class ServerTest extends TestCase
         $this->waitForProbe('two');
     }
 
+    public function testCheckPassesAnAppThatFiberModeCanRun(): void
+    {
+        [$status, $output] = $this->check('--url=/octane-test/hello', '--url=/octane-test/whoami');
+        self::assertSame(0, $status, $output);
+        self::assertStringContainsString('can run in fiber mode', $output);
+    }
+
+    public function testCheckNamesWhatFiberModeCannotRun(): void
+    {
+        $this->env = ['CAIRO_OCTANE_TEST_UNSAFE' => '1'];
+        [$status, $output] = $this->check();
+        self::assertSame(1, $status, $output);
+        self::assertStringContainsString('Cannot redeclare', $output);
+        self::assertStringContainsString('unsafe_functions.php', $output);
+    }
+
+    public function testFiberModeServesAnAppItCannotRunInIsolatedMode(): void
+    {
+        $this->env = ['CAIRO_OCTANE_TEST_UNSAFE' => '1'];
+        $this->start('fibers', '--concurrency=4');
+        $said = self::$server->getOutput() . self::$server->getErrorOutput();
+        self::assertStringContainsString('Fiber mode is not safe for this app', $said);
+        self::assertStringContainsString('unsafe_functions.php', $said);
+        self::assertStringContainsString('(isolated mode)', $said);
+        for ($i = 1; $i <= 12; $i++) {
+            self::assertSame(['user' => $i], $this->json("/octane-test/login/{$i}"));
+        }
+        // --workers=1 with 4 requests at once became 4 threads: 4 requests
+        // that wait together are answered by 4 of them.
+        $multi = curl_multi_init();
+        $handles = [];
+        for ($i = 0; $i < 4; $i++) {
+            $handles[$i] = curl_init(self::$base . '/octane-test/thread/300');
+            curl_setopt($handles[$i], CURLOPT_RETURNTRANSFER, true);
+            curl_multi_add_handle($multi, $handles[$i]);
+        }
+        do {
+            curl_multi_exec($multi, $running);
+            curl_multi_select($multi, 0.1);
+        } while ($running > 0);
+        $threads = array_map(static fn ($h) => json_decode((string) curl_multi_getcontent($h), true)['thread'] ?? null, $handles);
+        self::assertCount(4, array_unique($threads), 'the 4 requests at once did not each have a thread');
+    }
+
     protected function tearDown(): void
     {
         self::$server?->stop(10);
@@ -188,7 +234,7 @@ final class ServerTest extends TestCase
         }
         $port = self::freePort();
         self::$base = "http://127.0.0.1:{$port}";
-        self::$server = new Process([PHP_BINARY, 'artisan', 'octane:cairo', "--port={$port}", '--workers=1', "--mode={$mode}", "--binary={$binary}", ...$options], $app);
+        self::$server = new Process([PHP_BINARY, 'artisan', 'octane:cairo', "--port={$port}", '--workers=1', "--mode={$mode}", "--binary={$binary}", ...$options], $app, $this->env);
         self::$server->start();
         $deadline = microtime(true) + 30;
         while (@file_get_contents(self::$base . '/octane-test/hello') !== 'hello') {
@@ -250,6 +296,23 @@ final class ServerTest extends TestCase
             }
         }
         return null;
+    }
+
+    /**
+     * Runs `php artisan cairo:check` on the test app.
+     *
+     * @return array{0: int, 1: string} its status and what it printed
+     */
+    private function check(string ...$options): array
+    {
+        $app = getenv('CAIRO_OCTANE_TEST_APP');
+        $binary = getenv('CAIRO_BINARY');
+        if (!$app || !$binary) {
+            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
+        }
+        $check = new Process([PHP_BINARY, 'artisan', 'cairo:check', "--binary={$binary}", ...$options], $app, $this->env);
+        $status = $check->run();
+        return [$status, $check->getOutput() . $check->getErrorOutput()];
     }
 
     private static function freePort(): int

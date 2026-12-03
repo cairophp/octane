@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Cairo\Octane\Commands;
 
+use Cairo\Octane\CheckProcess;
 use Cairo\Octane\ServerState;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\SignalableCommandInterface;
-use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 
 #[AsCommand(name: 'octane:cairo')]
@@ -53,13 +53,19 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
         $host = $this->option('host') ?? config('octane.host') ?? $_ENV['OCTANE_HOST'] ?? '127.0.0.1';
         $port = $this->option('port') ?? config('octane.port') ?? $_ENV['OCTANE_PORT'] ?? '8000';
 
-        $this->server = new Process([$this->binary(), 'serve', dirname(__DIR__, 2) . '/bin/cairo-worker.php', ...$this->watch()], base_path(), [
+        $binary = CheckProcess::binary($this->option('binary'));
+        $workers = $this->option('workers') === 'auto' ? '' : (string) $this->option('workers');
+        if ($mode === 'fibers' && ($problems = CheckProcess::run($binary)) !== []) {
+            [$mode, $workers] = ['isolated', $this->isolatedWorkers($workers, $problems[0])];
+        }
+
+        $this->server = new Process([$binary, 'serve', dirname(__DIR__, 2) . '/bin/cairo-worker.php', ...$this->watch()], base_path(), [
             'APP_ENV' => app()->environment(),
             'APP_BASE_PATH' => base_path(),
             'LARAVEL_OCTANE' => 1,
             'CAIRO_OCTANE_HOST' => $host,
             'CAIRO_OCTANE_PORT' => $port,
-            'CAIRO_OCTANE_WORKERS' => $this->option('workers') === 'auto' ? '' : $this->option('workers'),
+            'CAIRO_OCTANE_WORKERS' => $workers,
             'CAIRO_OCTANE_MAX_REQUESTS' => $this->option('max-requests'),
             'CAIRO_OCTANE_MODE' => $mode,
             'CAIRO_OCTANE_CONCURRENCY' => $this->option('concurrency'),
@@ -115,13 +121,18 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
         return array_values($paths);
     }
 
-    private function binary(): string
+    /**
+     * The app failed the fiber check, so it is served in isolated mode,
+     * which runs one request on a thread at a time: with a thread for each
+     * request that fiber mode would have had in flight, 256 at most.
+     *
+     * @param array{step: string, message: string, file: string, line: int} $problem
+     */
+    private function isolatedWorkers(string $workers, array $problem): string
     {
-        $binary = $this->option('binary') ?: config('octane.cairo.binary') ?: ($_ENV['CAIRO_BINARY'] ?? null)
-            ?: (new ExecutableFinder())->find('cairo', null, [base_path()]);
-        if (!is_string($binary) || !is_executable($binary)) {
-            throw new \RuntimeException('The cairo binary was not found: put it on PATH or in the project root, or pass --binary.');
-        }
-        return $binary;
+        $where = $problem['file'] !== '' ? " ({$problem['file']}:{$problem['line']})" : '';
+        $this->components->warn("Fiber mode is not safe for this app: {$problem['message']}{$where}, when {$problem['step']}.");
+        $this->components->warn('Serving it in isolated mode. Run `php artisan cairo:check` for the details.');
+        return $workers === '' ? '' : (string) min(256, (int) $workers * max(1, (int) $this->option('concurrency')));
     }
 }
