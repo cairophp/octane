@@ -11,8 +11,8 @@ php artisan octane:start --server=cairo
 Put the `cairo` binary on your `PATH` or in the project root, or pass
 `--binary=/path/to/cairo` to `octane:cairo`. Octane's commands need the `pcntl`
 extension, as with every Octane server. Isolated mode runs on Cairo 0.4 or
-later; fiber mode, `--detect-leaks` and serving `public/` from Go need Cairo
-0.5.
+later; `--detect-leaks` and serving `public/` from Go need Cairo 0.5, and
+fiber mode needs Cairo 0.12 (`Cairo\World`).
 
 `octane:start --server=cairo` (or `OCTANE_SERVER=cairo`) takes Octane's usual
 `--host`, `--port`, `--workers` and `--max-requests`; `octane:stop` and
@@ -22,7 +22,8 @@ later; fiber mode, `--detect-leaks` and serving `public/` from Go need Cairo
 |---|---|---|
 | `--mode` | `isolated` | `isolated` or `fibers` (also `octane.cairo.mode` in `config/octane.php`) |
 | `--concurrency` | `8` | In fiber mode, the requests each PHP thread runs at once |
-| `--detect-leaks` | off | Log static properties that a request changed but that are not request-local (`App::detectLeaks()`; also `octane.cairo.detect_leaks`). For development |
+| `--require-fibers` | off | With `--mode=fibers`, do not start when the app fails the check of fiber mode, instead of serving it in isolated mode (also `octane.cairo.require_fibers`) |
+| `--detect-leaks` | off | In isolated mode, log static properties in which the app keeps something of a request (`App::detectLeaks()`; also `octane.cairo.detect_leaks`). For development |
 | `--binary` | `cairo` on `PATH` | The Cairo binary |
 
 `--max-requests` (500 unless you say otherwise, 0 for never) is how many
@@ -58,15 +59,70 @@ waits on I/O (the database, HTTP calls, `sleep()`), the others run. Octane's
 per-request sandbox is a shallow clone, so requests cannot share one booted
 app: each request in flight on a thread takes its own booted app from that
 thread's pool (booted on first need, up to `--concurrency`), with its own
-database connections. The static properties that belong to an app are made
-request-local with `Cairo\RequestLocal` and kept per app: a fixed list (the
-container instance, facades, Eloquent's resolver, dispatcher and booted
-models, the paginator's resolvers) and every static that booting the
-thread's first app changed, found when the server starts. On a new Laravel
-13 app that is 40 statics, among them the exception handler's app,
-`Request::$macros`, the auth middleware's redirect callbacks and
-`Uri::$urlGeneratorResolver`, which service providers set while the app
-boots.
+database connections.
+
+Laravel and its packages keep an app's state in static properties: the
+container instance, the facades, Eloquent's booted models, what service
+providers set while the app boots. Each app runs in a world of its own
+(`Cairo\World`): inside it every static property of Laravel, of your app
+and of every package holds that app's value. There is no list of them and
+nothing to register, and an app finds what its last request left, as a
+worker process does under Octane's other servers.
+
+### The check before fiber mode starts
+
+A world has its own static properties, but what code does to the PHP thread
+is done once for every app on it: a file that was included, a function or a
+constant that was declared. Code that does such a thing once and remembers
+it in a static property does it again in the second app, whose world starts
+with that property as declared:
+
+```php
+if (!self::$loaded) {                 // each app's own
+    self::$loaded = true;
+    require __DIR__ . '/helpers.php'; // the thread's: "Cannot redeclare function"
+}
+```
+
+So fiber mode is tried before it serves. `octane:cairo --mode=fibers` first
+boots two apps on one thread in a process of its own and has each load what
+its routes name (about 0.2 s on a new Laravel app, 0.4 s on one with 46 packages). An app that cannot do
+that is served in isolated mode, with as many threads as it would have had
+requests at once (`--workers` times `--concurrency`, 256 at most), and the
+start says why:
+
+```
+WARN  Fiber mode is not safe for this app: Cannot redeclare function helper() (vendor/acme/pkg/src/helpers.php:3), when booting two apps on one thread.
+WARN  Serving it in isolated mode. Run `php artisan cairo:check` for the details.
+```
+
+With `--require-fibers` (or `'require_fibers' => true` under `cairo` in
+`config/octane.php`) such an app is not served at all: the command prints the
+same file and line as an error and exits 1, so a deploy stops there and no
+app runs in isolated mode without its owner having chosen so:
+
+```
+ERROR  Fiber mode is not safe for this app: Cannot redeclare function helper() (vendor/acme/pkg/src/helpers.php:3), when booting two apps on one thread.
+ERROR  Not started, because fiber mode is required (--require-fibers). Run `php artisan cairo:check` for the details.
+```
+
+`php artisan cairo:check` is the same check by hand, for CI or before a
+deploy. Give it paths to request on both apps and it covers what only runs
+in a request:
+
+```sh
+php artisan cairo:check --url=/ --url=/api/health
+```
+
+It exits 0 when the app can run in fiber mode, and names the file and line
+of each problem otherwise. The fix is to ask PHP what the thread has, not a
+static property: `require_once`, `function_exists()`, `defined()`. Cairo
+itself makes three such repeats harmless: a stream wrapper, a stream filter
+and a class alias that an app registers again for the same class. The check
+runs when the server starts, not at `octane:reload`.
+
+`tests/packages` runs 46 of the most used Laravel packages this way, 8 apps
+on one thread: its README has what passed.
 
 ### Choosing `--concurrency`
 
@@ -98,12 +154,12 @@ costs 1 to 1.5 MB here and holds its own database connections, so
 limit. An app is booted when a request first needs it, so a thread that is
 never that busy never pays for the apps it does not use.
 
-Fiber mode needs Cairo 0.5 or later. Memory grows with `--concurrency`: one
-booted app per request in flight per thread. It is new: test your app with
-it first, with `--detect-leaks` on and a load that runs several requests at
-once. The detector logs any static that a request changed and that is not
-kept per request, such as a package's static set from the request; register
-those with `Cairo\RequestLocal`. Output that a request `echo`es (rather than
+Fiber mode needs Cairo 0.12 or later. Memory grows with `--concurrency`: one
+booted app per request in flight per thread. An app that is not safe under
+Octane (it keeps something of a request in a static property or a
+singleton) is not safe here either: `--detect-leaks` in isolated mode finds
+such statics. A function's `static` variable and a global variable are
+shared by the apps of a thread. Output that a request `echo`es (rather than
 returning a response) is not supported in this mode.
 
 ## Streamed responses
