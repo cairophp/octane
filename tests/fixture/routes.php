@@ -47,6 +47,18 @@ Route::get('/octane-test/mixed/{id}', function (int $id) {
     ];
 });
 
+// A request that begins a transaction and fails before its commit, and the
+// app's connection as the next request finds it.
+Route::get('/octane-test/transaction/forgets', function () {
+    DB::beginTransaction();
+    throw new RuntimeException('failed before the commit');
+});
+Route::get('/octane-test/transaction/state', function () {
+    $found = ['level' => DB::transactionLevel(), 'pdo' => DB::connection()->getPdo()->inTransaction()];
+    DB::transaction(static fn () => DB::selectOne('select 1'));
+    return $found;
+});
+
 // The thread that answers: a function's static is the thread's, whichever of
 // its apps runs the request, and a new thread starts without it.
 if (!function_exists('octane_test_thread')) {

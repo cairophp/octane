@@ -73,6 +73,16 @@ final class ServerTest extends TestCase
         self::assertSame(['user' => null], $this->json('/octane-test/whoami'));
     }
 
+    #[DataProvider('modes')]
+    public function testATransactionLeftOpenEndsWithItsRequest(string $mode): void
+    {
+        $this->start($mode);
+        self::assertSame(500, $this->get('/octane-test/transaction/forgets')[0]);
+        // The same booted app serves the next request: Laravel counts no
+        // transaction on its connection, and a transaction of its own works.
+        self::assertSame(['level' => 0, 'pdo' => false], $this->json('/octane-test/transaction/state'));
+    }
+
     public function testFiberModeRunsRequestsAtOnceWithTheirOwnState(): void
     {
         $this->start('fibers', '--detect-leaks');

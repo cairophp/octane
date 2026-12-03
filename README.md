@@ -151,6 +151,14 @@ such statics. A function's `static` variable and a global variable are
 shared by the apps of a thread. Output that a request `echo`es (rather than
 returning a response) is not supported in this mode.
 
+## Database transactions
+
+Under PHP-FPM a request that leaves a transaction open loses it when its
+connection closes. Here the booted app keeps its connections, and Laravel
+counts the transactions open on each. So when a request ends, the driver
+rolls back, through Laravel, every transaction that is still open on the
+app's connections: the next request finds none, and Laravel counts none.
+
 ## Streamed responses
 
 `response()->stream()`, `response()->eventStream()` and
