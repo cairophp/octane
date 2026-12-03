@@ -99,9 +99,6 @@ WARN  Serving it in isolated mode. Run `php artisan cairo:check` for the details
 deploy. Give it paths to request on both apps and it covers what only runs
 in a request:
 
-`tests/packages` runs 46 of the most used Laravel packages this way, 8 apps
-on one thread: its README has what passed.
-
 ```sh
 php artisan cairo:check --url=/ --url=/api/health
 ```
@@ -112,6 +109,9 @@ static property: `require_once`, `function_exists()`, `defined()`. Cairo
 itself makes three such repeats harmless: a stream wrapper, a stream filter
 and a class alias that an app registers again for the same class. The check
 runs when the server starts, not at `octane:reload`.
+
+`tests/packages` runs 46 of the most used Laravel packages this way, 8 apps
+on one thread: its README has what passed.
 
 ### Choosing `--concurrency`
 
