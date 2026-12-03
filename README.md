@@ -85,7 +85,7 @@ if (!self::$loaded) {                 // each app's own
 
 So fiber mode is tried before it serves. `octane:cairo --mode=fibers` first
 boots two apps on one thread in a process of its own and has each load what
-its routes name (about 0.15 s on a new Laravel app). An app that cannot do
+its routes name (about 0.2 s on a new Laravel app, 0.4 s on one with 46 packages). An app that cannot do
 that is served in isolated mode, with as many threads as it would have had
 requests at once (`--workers` times `--concurrency`, 256 at most), and the
 start says why:
@@ -98,6 +98,9 @@ WARN  Serving it in isolated mode. Run `php artisan cairo:check` for the details
 `php artisan cairo:check` is the same check by hand, for CI or before a
 deploy. Give it paths to request on both apps and it covers what only runs
 in a request:
+
+`tests/packages` runs 46 of the most used Laravel packages this way, 8 apps
+on one thread: its README has what passed.
 
 ```sh
 php artisan cairo:check --url=/ --url=/api/health
