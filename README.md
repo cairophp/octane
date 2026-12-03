@@ -22,6 +22,7 @@ fiber mode needs Cairo 0.12 (`Cairo\World`).
 |---|---|---|
 | `--mode` | `isolated` | `isolated` or `fibers` (also `octane.cairo.mode` in `config/octane.php`) |
 | `--concurrency` | `8` | In fiber mode, the requests each PHP thread runs at once |
+| `--require-fibers` | off | With `--mode=fibers`, do not start when the app fails the check of fiber mode, instead of serving it in isolated mode (also `octane.cairo.require_fibers`) |
 | `--detect-leaks` | off | In isolated mode, log static properties in which the app keeps something of a request (`App::detectLeaks()`; also `octane.cairo.detect_leaks`). For development |
 | `--binary` | `cairo` on `PATH` | The Cairo binary |
 
@@ -93,6 +94,16 @@ start says why:
 ```
 WARN  Fiber mode is not safe for this app: Cannot redeclare function helper() (vendor/acme/pkg/src/helpers.php:3), when booting two apps on one thread.
 WARN  Serving it in isolated mode. Run `php artisan cairo:check` for the details.
+```
+
+With `--require-fibers` (or `'require_fibers' => true` under `cairo` in
+`config/octane.php`) such an app is not served at all: the command prints the
+same file and line as an error and exits 1, so a deploy stops there and no
+app runs in isolated mode without its owner having chosen so:
+
+```
+ERROR  Fiber mode is not safe for this app: Cannot redeclare function helper() (vendor/acme/pkg/src/helpers.php:3), when booting two apps on one thread.
+ERROR  Not started, because fiber mode is required (--require-fibers). Run `php artisan cairo:check` for the details.
 ```
 
 `php artisan cairo:check` is the same check by hand, for CI or before a

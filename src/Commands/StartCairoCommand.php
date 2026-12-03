@@ -22,6 +22,7 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
                     {--max-requests=500 : The number of requests a thread serves before it is replaced}
                     {--mode= : isolated (one request per thread at a time, the default) or fibers}
                     {--concurrency=8 : In fiber mode, the requests (and booted apps) each thread runs at once}
+                    {--require-fibers : Do not start when the app fails the check of fiber mode, instead of serving it in isolated mode}
                     {--detect-leaks : Log static properties that a request changed but that are not request-local (development)}
                     {--watch : Reload the workers when a file of the application changes (development)}
                     {--binary= : The path to the cairo binary}';
@@ -56,7 +57,14 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
         $binary = CheckProcess::binary($this->option('binary'));
         $workers = $this->option('workers') === 'auto' ? '' : (string) $this->option('workers');
         if ($mode === 'fibers' && ($problems = CheckProcess::run($binary)) !== []) {
-            [$mode, $workers] = ['isolated', $this->isolatedWorkers($workers, $problems[0])];
+            if ($this->option('require-fibers') || config('octane.cairo.require_fibers')) {
+                $this->components->error($this->unsafe($problems[0]));
+                $this->components->error('Not started, because fiber mode is required (--require-fibers). Run `php artisan cairo:check` for the details.');
+                return 1;
+            }
+            $this->components->warn($this->unsafe($problems[0]));
+            $this->components->warn('Serving it in isolated mode. Run `php artisan cairo:check` for the details.');
+            [$mode, $workers] = ['isolated', $this->isolatedWorkers($workers)];
         }
 
         $this->server = new Process([$binary, 'serve', dirname(__DIR__, 2) . '/bin/cairo-worker.php', ...$this->watch()], base_path(), [
@@ -122,17 +130,23 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
     }
 
     /**
-     * The app failed the fiber check, so it is served in isolated mode,
-     * which runs one request on a thread at a time: with a thread for each
-     * request that fiber mode would have had in flight, 256 at most.
+     * What the fiber check found, in one line.
      *
      * @param array{step: string, message: string, file: string, line: int} $problem
      */
-    private function isolatedWorkers(string $workers, array $problem): string
+    private function unsafe(array $problem): string
     {
         $where = $problem['file'] !== '' ? " ({$problem['file']}:{$problem['line']})" : '';
-        $this->components->warn("Fiber mode is not safe for this app: {$problem['message']}{$where}, when {$problem['step']}.");
-        $this->components->warn('Serving it in isolated mode. Run `php artisan cairo:check` for the details.');
+        return "Fiber mode is not safe for this app: {$problem['message']}{$where}, when {$problem['step']}.";
+    }
+
+    /**
+     * The app failed the fiber check and is served in isolated mode, which
+     * runs one request on a thread at a time: with a thread for each request
+     * that fiber mode would have had in flight, 256 at most.
+     */
+    private function isolatedWorkers(string $workers): string
+    {
         return $workers === '' ? '' : (string) min(256, (int) $workers * max(1, (int) $this->option('concurrency')));
     }
 }
