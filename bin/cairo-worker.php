@@ -14,6 +14,7 @@ use Cairo\Http\Response;
 use Cairo\Octane\AppStatics;
 use Cairo\Octane\CairoClient;
 use Cairo\Octane\CairoTaskDispatcher;
+use Cairo\Octane\OpenTransactions;
 use Cairo\Octane\WorkerPool;
 use Laravel\Octane\ApplicationFactory;
 use Laravel\Octane\Contracts\DispatchesTasks;
@@ -57,6 +58,9 @@ $serve = static function (Worker $worker, Request $req) use ($client): Response 
         return CairoClient::serverError('Internal Server Error');
     } finally {
         $worker->operationReleased();
+        // Before another request gets this app, as its connections would
+        // close with the request under PHP-FPM.
+        OpenTransactions::rollBack($worker);
     }
 };
 
