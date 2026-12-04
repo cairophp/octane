@@ -17,7 +17,7 @@ final class ServerTest extends TestCase
 {
     private static ?Process $server = null;
     private static string $base = '';
-    /** @var array<string, string> more environment for the server and the check */
+    /** @var array<string, string> more environment for the server */
     private array $env = [];
 
     /** @return array<string, array{0: string}> */
@@ -106,8 +106,8 @@ final class ServerTest extends TestCase
         }
         // 40 requests waiting 100 ms each, 8 at a time on one thread.
         self::assertLessThan(2.0, $took, sprintf('took %.2fs: requests did not overlap', $took));
-        // Each of the 8 apps set its statics when it booted: all are its own.
-        self::assertStringNotContainsString('static changed by a request', self::$server->getOutput() . self::$server->getErrorOutput());
+        // Each request had a world of its own on the thread's app: none left the others anything.
+        self::assertStringNotContainsString('leak watch:', self::$server->getOutput() . self::$server->getErrorOutput());
     }
 
     public function testIsolatedModeReplacesAThreadAfterMaxRequests(): void
@@ -116,10 +116,10 @@ final class ServerTest extends TestCase
         self::assertNotNull($this->servedByOneThread(50, 400), 'the thread was never replaced');
     }
 
-    public function testFiberModeCountsMaxRequestsForEachApp(): void
+    public function testFiberModeCountsMaxRequestsForEachRequestAtOnce(): void
     {
-        // One thread with 4 apps: replaced after 3 x 4 requests, one of
-        // which the start has made.
+        // One thread with 4 requests at once: replaced after 3 x 4
+        // requests, one of which the start has made.
         $this->start('fibers', '--max-requests=3', '--concurrency=4');
         $served = $this->servedByOneThread(100, 200);
         self::assertNotNull($served, 'the thread was never replaced');
@@ -157,80 +157,16 @@ final class ServerTest extends TestCase
         $this->waitForProbe('two');
     }
 
-    public function testCheckPassesAnAppThatFiberModeCanRun(): void
+    public function testFiberModeServesAnAppThatDeclaresFunctionsBehindAStatic(): void
     {
-        [$status, $output] = $this->check('--url=/octane-test/hello', '--url=/octane-test/whoami');
-        self::assertSame(0, $status, $output);
-        self::assertStringContainsString('can run in fiber mode', $output);
-    }
-
-    public function testCheckNamesWhatFiberModeCannotRun(): void
-    {
-        $this->env = ['CAIRO_OCTANE_TEST_UNSAFE' => '1'];
-        [$status, $output] = $this->check();
-        self::assertSame(1, $status, $output);
-        self::assertStringContainsString('Cannot redeclare', $output);
-        self::assertStringContainsString('unsafe_functions.php', $output);
-    }
-
-    public function testFiberModeServesAnAppItCannotRunInIsolatedMode(): void
-    {
+        // The app boots once for a thread, as in isolated mode: what it
+        // declares then, it declares once.
         $this->env = ['CAIRO_OCTANE_TEST_UNSAFE' => '1'];
         $this->start('fibers', '--concurrency=4');
-        $said = self::$server->getOutput() . self::$server->getErrorOutput();
-        self::assertStringContainsString('Fiber mode is not safe for this app', $said);
-        self::assertStringContainsString('unsafe_functions.php', $said);
-        self::assertStringContainsString('(isolated mode)', $said);
+        self::assertStringContainsString('(fibers mode)', self::$server->getOutput() . self::$server->getErrorOutput());
         for ($i = 1; $i <= 12; $i++) {
             self::assertSame(['user' => $i], $this->json("/octane-test/login/{$i}"));
         }
-        // --workers=1 with 4 requests at once became 4 threads: 4 requests
-        // that wait together are answered by 4 of them.
-        $multi = curl_multi_init();
-        $handles = [];
-        for ($i = 0; $i < 4; $i++) {
-            $handles[$i] = curl_init(self::$base . '/octane-test/thread/300');
-            curl_setopt($handles[$i], CURLOPT_RETURNTRANSFER, true);
-            curl_multi_add_handle($multi, $handles[$i]);
-        }
-        do {
-            curl_multi_exec($multi, $running);
-            curl_multi_select($multi, 0.1);
-        } while ($running > 0);
-        $threads = array_map(static fn ($h) => json_decode((string) curl_multi_getcontent($h), true)['thread'] ?? null, $handles);
-        self::assertCount(4, array_unique($threads), 'the 4 requests at once did not each have a thread');
-    }
-
-    public function testRequireFibersDoesNotStartAnAppFiberModeCannotRun(): void
-    {
-        $app = getenv('CAIRO_OCTANE_TEST_APP');
-        $binary = getenv('CAIRO_BINARY');
-        if (!$app || !$binary) {
-            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
-        }
-        $port = self::freePort();
-        $start = new Process(
-            [PHP_BINARY, 'artisan', 'octane:cairo', "--port={$port}", '--mode=fibers', '--require-fibers', "--binary={$binary}"],
-            $app,
-            ['CAIRO_OCTANE_TEST_UNSAFE' => '1'],
-            null,
-            30,
-        );
-        $status = $start->run();
-        $said = $start->getOutput() . $start->getErrorOutput();
-        self::assertSame(1, $status, $said);
-        self::assertStringContainsString('Fiber mode is not safe for this app', $said);
-        self::assertStringContainsString('unsafe_functions.php', $said);
-        self::assertStringContainsString('Not started', $said);
-        self::assertStringNotContainsString('Server running', $said);
-        self::assertFalse(@fsockopen('127.0.0.1', $port, $errno, $error, 0.2), 'a server listens although the start was refused');
-    }
-
-    public function testRequireFibersStartsAnAppFiberModeCanRun(): void
-    {
-        $this->start('fibers', '--require-fibers');
-        self::assertStringContainsString('(fibers mode)', self::$server->getOutput() . self::$server->getErrorOutput());
-        self::assertSame(['user' => 7], $this->json('/octane-test/login/7'));
     }
 
     protected function tearDown(): void
@@ -338,23 +274,6 @@ final class ServerTest extends TestCase
             }
         }
         return null;
-    }
-
-    /**
-     * Runs `php artisan cairo:check` on the test app.
-     *
-     * @return array{0: int, 1: string} its status and what it printed
-     */
-    private function check(string ...$options): array
-    {
-        $app = getenv('CAIRO_OCTANE_TEST_APP');
-        $binary = getenv('CAIRO_BINARY');
-        if (!$app || !$binary) {
-            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
-        }
-        $check = new Process([PHP_BINARY, 'artisan', 'cairo:check', "--binary={$binary}", ...$options], $app, $this->env);
-        $status = $check->run();
-        return [$status, $check->getOutput() . $check->getErrorOutput()];
     }
 
     private static function freePort(): int

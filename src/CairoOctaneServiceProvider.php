@@ -26,7 +26,7 @@ final class CairoOctaneServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([Commands\StartCairoCommand::class, Commands\CheckCommand::class]);
+            $this->commands([Commands\StartCairoCommand::class]);
         }
     }
 }
