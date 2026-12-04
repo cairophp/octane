@@ -169,6 +169,36 @@ final class ServerTest extends TestCase
         }
     }
 
+    #[DataProvider('modes')]
+    public function testTheServerFileServesWithItsSettingsInTheEnvironment(string $mode): void
+    {
+        // A container starts `cairo serve bin/cairo-worker.php` itself, with
+        // what octane:cairo would have set.
+        $app = getenv('CAIRO_OCTANE_TEST_APP');
+        $binary = getenv('CAIRO_BINARY');
+        if (!$app || !$binary) {
+            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
+        }
+        $port = self::freePort();
+        self::$base = "http://127.0.0.1:{$port}";
+        self::$server = new Process([$binary, 'serve', dirname(__DIR__) . '/bin/cairo-worker.php'], $app, [
+            'LARAVEL_OCTANE' => 1,
+            'APP_BASE_PATH' => $app,
+            'CAIRO_OCTANE_HOST' => '127.0.0.1',
+            'CAIRO_OCTANE_PORT' => $port,
+            'CAIRO_OCTANE_PUBLIC_PATH' => $app . '/public',
+            'CAIRO_OCTANE_MODE' => $mode,
+            'CAIRO_OCTANE_WORKERS' => 3,
+            'CAIRO_OCTANE_CONCURRENCY' => 4,
+            'CAIRO_OCTANE_MAX_REQUESTS' => 3,
+        ]);
+        self::$server->start();
+        $this->waitForTheServer();
+        self::assertStringContainsString('request_threads=3 ', self::$server->getOutput() . self::$server->getErrorOutput());
+        self::assertSame(['user' => 7], $this->json('/octane-test/login/7'));
+        self::assertSame(['user' => null], $this->json('/octane-test/whoami'));
+    }
+
     protected function tearDown(): void
     {
         self::$server?->stop(10);
@@ -214,6 +244,11 @@ final class ServerTest extends TestCase
         self::$base = "http://127.0.0.1:{$port}";
         self::$server = new Process([PHP_BINARY, 'artisan', 'octane:cairo', "--port={$port}", '--workers=1', "--mode={$mode}", "--binary={$binary}", ...$options], $app, $this->env);
         self::$server->start();
+        $this->waitForTheServer();
+    }
+
+    private function waitForTheServer(): void
+    {
         $deadline = microtime(true) + 30;
         while (@file_get_contents(self::$base . '/octane-test/hello') !== 'hello') {
             if (microtime(true) > $deadline || !self::$server->isRunning()) {

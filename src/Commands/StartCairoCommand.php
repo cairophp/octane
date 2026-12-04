@@ -60,6 +60,7 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
             return 1;
         }
         $workers = $this->option('workers') === 'auto' ? '' : (string) $this->option('workers');
+        $timeout = (int) config('octane.max_execution_time', 30);
         $this->server = new Process([$binary, 'serve', dirname(__DIR__, 2) . '/bin/cairo-worker.php', ...$this->watch()], base_path(), [
             'APP_ENV' => app()->environment(),
             'APP_BASE_PATH' => base_path(),
@@ -72,7 +73,9 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
             'CAIRO_OCTANE_CONCURRENCY' => $this->option('concurrency'),
             'CAIRO_OCTANE_DETECT_LEAKS' => $this->option('detect-leaks') || config('octane.cairo.detect_leaks') ? '1' : '',
             'CAIRO_OCTANE_PUBLIC_PATH' => public_path(),
-        ] + ($mode === 'fibers' ? $this->runtime((string) $host, (string) $port, $workers) : []), null, null);
+            // In fiber mode the runtime (cairophp/laravel) serves, and bin/cairo-worker.php hands it these.
+            'CAIRO_LARAVEL_TIMEOUT' => $timeout > 0 ? (string) $timeout : '',
+        ], null, null);
         $this->server->start();
         $state->write($this->server->getPid() ?? 0, $host, (int) $port, $mode);
         $this->components->info("Server running on http://{$host}:{$port} ({$mode} mode).");
@@ -85,26 +88,6 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
         } finally {
             $state->delete();
         }
-    }
-
-    /**
-     * Fiber mode is served by the runtime (cairophp/laravel): Octane's
-     * options in its settings, which win over the app's config/cairo.php.
-     *
-     * @return array<string, string>
-     */
-    private function runtime(string $host, string $port, string $workers): array
-    {
-        $timeout = (int) config('octane.max_execution_time', 30);
-        return array_filter([
-            'CAIRO_LARAVEL_HOST' => $host,
-            'CAIRO_LARAVEL_PORT' => $port,
-            'CAIRO_LARAVEL_THREADS' => $workers === '' ? 'auto' : $workers,
-            'CAIRO_LARAVEL_IN_FLIGHT' => (string) $this->option('concurrency'),
-            'CAIRO_LARAVEL_MAX_REQUESTS' => (string) $this->option('max-requests'),
-            'CAIRO_LARAVEL_TIMEOUT' => $timeout > 0 ? (string) $timeout : '',
-            'CAIRO_LARAVEL_LEAKS' => $this->option('detect-leaks') || config('octane.cairo.detect_leaks') ? '1' : '',
-        ], static fn (string $value): bool => $value !== '');
     }
 
     /** @return list<int> */
