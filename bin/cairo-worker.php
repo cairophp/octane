@@ -26,7 +26,16 @@ require_once (getenv('COMPOSER_VENDOR_DIR') ?: $basePath . '/vendor') . '/autolo
 $app = new App();
 
 if (getenv('CAIRO_OCTANE_MODE') === 'fibers') {
-    // octane:cairo has put Octane's options into the runtime's settings.
+    // Octane's options are the runtime's settings, and win over the app's
+    // config/cairo.php: octane:cairo sets them, or a container that starts
+    // this file itself.
+    putenv('CAIRO_LARAVEL_THREADS=' . ((int) getenv('CAIRO_OCTANE_WORKERS') ?: 'auto'));
+    foreach (['HOST' => 'HOST', 'PORT' => 'PORT', 'CONCURRENCY' => 'IN_FLIGHT', 'MAX_REQUESTS' => 'MAX_REQUESTS', 'DETECT_LEAKS' => 'LEAKS'] as $octane => $runtime) {
+        $value = getenv("CAIRO_OCTANE_{$octane}");
+        if ($value !== false && $value !== '') {
+            putenv("CAIRO_LARAVEL_{$runtime}={$value}");
+        }
+    }
     $runtime = Runtime::boot($basePath);
     // Octane::concurrently() asks the app for it: every world starts with it.
     $runtime->laravel()->instance(DispatchesTasks::class, new CairoTaskDispatcher());
