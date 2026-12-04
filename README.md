@@ -12,8 +12,9 @@ Put the `cairo` binary on your `PATH` or in the project root, or pass
 `--binary=/path/to/cairo` to `octane:cairo`. Octane's commands need the `pcntl`
 extension, as with every Octane server. Isolated mode runs on Cairo 0.4 or
 later; `--detect-leaks` and serving `public/` from Go need Cairo 0.5. Fiber
-mode needs Cairo 0.12.0 or newer, and 0.12.1 is the one to run: it has a fix
-for requests that are stopped at their timeout.
+mode needs Cairo 0.12.0 or newer, and 0.12.1 or newer is the one to run: it
+has a fix for requests that are stopped at their timeout. The driver's tests
+run on Cairo 0.13.0.
 
 `octane:start --server=cairo` (or `OCTANE_SERVER=cairo`) takes Octane's usual
 `--host`, `--port`, `--workers` and `--max-requests`; `octane:stop` and
