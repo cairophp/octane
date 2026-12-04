@@ -11,8 +11,9 @@ php artisan octane:start --server=cairo
 Put the `cairo` binary on your `PATH` or in the project root, or pass
 `--binary=/path/to/cairo` to `octane:cairo`. Octane's commands need the `pcntl`
 extension, as with every Octane server. Isolated mode runs on Cairo 0.4 or
-later; `--detect-leaks` and serving `public/` from Go need Cairo 0.5, and
-fiber mode needs Cairo 0.12 (`Cairo\World`).
+later; `--detect-leaks` and serving `public/` from Go need Cairo 0.5. Fiber
+mode needs Cairo 0.12.0 or newer, and 0.12.1 is the one to run: it has a fix
+for requests that are stopped at their timeout.
 
 `octane:start --server=cairo` (or `OCTANE_SERVER=cairo`) takes Octane's usual
 `--host`, `--port`, `--workers` and `--max-requests`; `octane:stop` and
@@ -22,17 +23,16 @@ fiber mode needs Cairo 0.12 (`Cairo\World`).
 |---|---|---|
 | `--mode` | `isolated` | `isolated` or `fibers` (also `octane.cairo.mode` in `config/octane.php`) |
 | `--concurrency` | `8` | In fiber mode, the requests each PHP thread runs at once |
-| `--require-fibers` | off | With `--mode=fibers`, do not start when the app fails the check of fiber mode, instead of serving it in isolated mode (also `octane.cairo.require_fibers`) |
-| `--detect-leaks` | off | In isolated mode, log static properties in which the app keeps something of a request (`App::detectLeaks()`; also `octane.cairo.detect_leaks`). For development |
+| `--detect-leaks` | off | Log what a request leaves for the requests after it: in isolated mode the static properties in which the app keeps something of a request (`App::detectLeaks()`), in fiber mode what the runtime's leak watch finds (also `octane.cairo.detect_leaks`). For development |
 | `--binary` | `cairo` on `PATH` | The Cairo binary |
 
 `--max-requests` (500 unless you say otherwise, 0 for never) is how many
 requests one booted app serves before its PHP thread is replaced by a fresh
-one, as it is for a worker on Octane's other servers. In fiber mode a thread
-holds `--concurrency` apps, so it is replaced after `--max-requests` times
-`--concurrency` requests (under a light load its first apps serve most of
-them). A thread that is replaced serves until the new one has booted your
-app, so no request waits for the boot.
+one, as it is for a worker on Octane's other servers. In fiber mode a
+thread's app serves `--concurrency` requests at once, so the thread is
+replaced after `--max-requests` times `--concurrency` requests. A thread
+that is replaced serves until the new one has booted your app, so no request
+waits for the boot.
 
 Files under `public/` are served by Cairo (Go) and every other path goes to
 Laravel, as with FrankenPHP's Caddy. PHP files and hidden files are never
@@ -55,120 +55,114 @@ request's app. Inside a request you can also use `Cairo\async()` and
 ## Fiber mode
 
 Each PHP thread runs several requests at once (`--concurrency`), and while one
-waits on I/O (the database, HTTP calls, `sleep()`), the others run. Octane's
-per-request sandbox is a shallow clone, so requests cannot share one booted
-app: each request in flight on a thread takes its own booted app from that
-thread's pool (booted on first need, up to `--concurrency`), with its own
-database connections.
+waits on I/O (the database, HTTP calls, `sleep()`), the others run.
 
-Laravel and its packages keep an app's state in static properties: the
-container instance, the facades, Eloquent's booted models, what service
-providers set while the app boots. Each app runs in a world of its own
-(`Cairo\World`): inside it every static property of Laravel, of your app
-and of every package holds that app's value. There is no list of them and
-nothing to register, and an app finds what its last request left, as a
-worker process does under Octane's other servers.
+Fiber mode is served by the runtime,
+[cairophp/laravel](https://github.com/cairophp/laravel), which this package
+installs. A thread boots **one** app, and each request runs in a new world on
+it (`Cairo\World`): its own values for everything the app's objects and
+static properties hold. A request starts with the app as boot left it, as
+under PHP-FPM, and what it did to the app is gone when it ends. So there is
+nothing to reset between two requests, no list of state that a package can be
+missing from, and nothing to register.
 
-### The check before fiber mode starts
+What Octane gives an app is there as in isolated mode:
 
-A world has its own static properties, but what code does to the PHP thread
-is done once for every app on it: a file that was included, a function or a
-constant that was declared. Code that does such a thing once and remembers
-it in a static property does it again in the second app, whose world starts
-with that property as declared:
+- `octane:start`, `octane:reload`, `octane:stop` and `octane:status`, with
+  Octane's options: the runtime serves on `--host` and `--port`, with
+  `--workers` threads, `--concurrency` requests at once in each and
+  `--max-requests`.
+- A request may take `max_execution_time` of `config/octane.php` (30
+  seconds). Past them its client gets a `504` and that request is stopped;
+  the requests beside it on the thread go on.
+- Octane's `RequestReceived`, `RequestHandled` and `RequestTerminated` are
+  fired around each request, so a package that follows requests by them
+  (Laravel Telescope, for one) does, and the listeners your app added to
+  `octane.listeners` are called. Octane's own listeners, which reset the app
+  between two requests of a worker, are not: a new world has done that.
+- `Octane::concurrently()` runs its tasks at once, each in its own fiber of
+  the request.
+
+What the runtime has beyond Octane's options, it reads from `config/cairo.php`
+when the app has one: the paths that each thread requests once before it
+serves (`warm`), and the connection pools (`pool`, `pool_max`). A request
+takes its database and Redis connections from its thread's pool, so
+`--workers` times `--concurrency` connections are the most the server opens
+to a database. The runtime's README has the details: the
+[warm boot](https://github.com/cairophp/laravel#warm-boot), the
+[connection pools](https://github.com/cairophp/laravel#connection-pools),
+[deadlines](https://github.com/cairophp/laravel#deadlines) and
+[what stays shared](https://github.com/cairophp/laravel#what-stays-shared)
+between the requests of a thread.
+
+Up to 0.3 of this package, fiber mode booted one app for each request in
+flight, and checked first that an app could be booted twice on a thread
+(`cairo:check`, `--require-fibers`). The app boots once for a thread now, as
+in isolated mode, so the check and its options are gone, and no app is
+served in isolated mode when fiber mode was asked for.
+
+One habit still needs care. A new world starts with every static property as
+boot left it, so code that does something to the PHP thread in a request and
+remembers it in a static property does it again in the next request:
 
 ```php
-if (!self::$loaded) {                 // each app's own
+if (!self::$loaded) {                 // each request's own
     self::$loaded = true;
     require __DIR__ . '/helpers.php'; // the thread's: "Cannot redeclare function"
 }
 ```
 
-So fiber mode is tried before it serves. `octane:cairo --mode=fibers` first
-boots two apps on one thread in a process of its own and has each load what
-its routes name (about 0.2 s on a new Laravel app, 0.4 s on one with 46 packages). An app that cannot do
-that is served in isolated mode, with as many threads as it would have had
-requests at once (`--workers` times `--concurrency`, 256 at most), and the
-start says why:
-
-```
-WARN  Fiber mode is not safe for this app: Cannot redeclare function helper() (vendor/acme/pkg/src/helpers.php:3), when booting two apps on one thread.
-WARN  Serving it in isolated mode. Run `php artisan cairo:check` for the details.
-```
-
-With `--require-fibers` (or `'require_fibers' => true` under `cairo` in
-`config/octane.php`) such an app is not served at all: the command prints the
-same file and line as an error and exits 1, so a deploy stops there and no
-app runs in isolated mode without its owner having chosen so:
-
-```
-ERROR  Fiber mode is not safe for this app: Cannot redeclare function helper() (vendor/acme/pkg/src/helpers.php:3), when booting two apps on one thread.
-ERROR  Not started, because fiber mode is required (--require-fibers). Run `php artisan cairo:check` for the details.
-```
-
-`php artisan cairo:check` is the same check by hand, for CI or before a
-deploy. Give it paths to request on both apps and it covers what only runs
-in a request:
-
-```sh
-php artisan cairo:check --url=/ --url=/api/health
-```
-
-It exits 0 when the app can run in fiber mode, and names the file and line
-of each problem otherwise. The fix is to ask PHP what the thread has, not a
-static property: `require_once`, `function_exists()`, `defined()`. Cairo
-itself makes three such repeats harmless: a stream wrapper, a stream filter
-and a class alias that an app registers again for the same class. The check
-runs when the server starts, not at `octane:reload`.
-
-`tests/packages` runs 46 of the most used Laravel packages this way, 8 apps
-on one thread: its README has what passed.
+Ask PHP what the thread has instead (`require_once`, `function_exists()`,
+`defined()`), or name a path that runs this code in `warm`: it then runs
+before the requests, and every world starts with it done. Code that does
+this while the app boots is fine, because the app boots once.
 
 ### Choosing `--concurrency`
 
 A thread runs up to `--concurrency` requests at once, so the server holds
 `--workers` times `--concurrency` requests in flight and the rest wait in
-Cairo for a free app. The default of 8 suits requests that mostly compute.
+Cairo for a free place. The default of 8 suits requests that mostly compute.
 Raise it when your requests mostly wait (slow queries, calls to other
 services): how many of them fit in the wait is what limits the server then.
 
 A page with two Eloquent queries and two HTTP calls to another service, on 2
-CPUs with 256 connections (Laravel 13, PHP 8.5; requests per second, and
-the memory of the server once every app has booted):
+CPUs with 256 connections (Laravel 13, PHP 8.6, the released binary of Cairo
+0.12.1; requests per second, the median of three runs of 10 s, and the most
+memory the server had after a run):
 
 | | Calls answer in 20 ms | Calls answer in 200 ms | Memory |
 |---|---:|---:|---:|
-| isolated, 40 workers | 534 | 95 | 207 MB |
-| fibers, 4 workers x 8 | 540 | 76 | 136 MB |
-| fibers, 4 x 16 | 565 | 150 | 165 MB |
-| fibers, 4 x 32 | 505 | 296 | 264 MB |
-| fibers, 4 x 64 | 442 | 527 | 364 MB |
-| fibers, 8 x 8 | 548 | 153 | 177 MB |
+| isolated, 40 workers | 527 | 95 | 267 MB |
+| fibers, 4 workers x 8 | 544 | 75 | 153 MB |
+| fibers, 4 x 16 | 582 | 151 | 168 MB |
+| fibers, 4 x 32 | 588 | 300 | 193 MB |
+| fibers, 4 x 64 | 564 | 534 | 233 MB |
+| fibers, 8 x 8 | 602 | 149 | 182 MB |
 
 With the 20 ms calls the CPUs are the limit, and more requests at once only
-share them: at 64 the page is 18% slower than at 8 and its 99th percentile
-doubles (528 ms to 1030 ms). With the 200 ms calls the wait is the limit, and
-each doubling of `--concurrency` doubles the requests per second. Each app
-costs 1 to 1.5 MB here and holds its own database connections, so
-`--workers` times `--concurrency` must stay under your database's connection
-limit. An app is booted when a request first needs it, so a thread that is
-never that busy never pays for the apps it does not use.
+share them: the requests per second stay where they are, and at 64 the 99th
+percentile is a third higher than at 8 (553 ms to 732 ms). With the 200 ms
+calls the wait is the limit, and each doubling of `--concurrency` doubles
+the requests per second. A thread has one booted app whatever
+`--concurrency` is, and a request in flight costs about 0.4 MB here: 256 at
+once on four threads take less memory than 40 isolated workers.
 
-Fiber mode needs Cairo 0.12 or later. Memory grows with `--concurrency`: one
-booted app per request in flight per thread. An app that is not safe under
-Octane (it keeps something of a request in a static property or a
-singleton) is not safe here either: `--detect-leaks` in isolated mode finds
-such statics. A function's `static` variable and a global variable are
-shared by the apps of a thread. Output that a request `echo`es (rather than
-returning a response) is not supported in this mode.
+A function's `static` variable, a global variable and what PHP has once for
+a thread (the time zone, an `ini_set()`) are shared by the requests of a
+thread. Output that a request `echo`es (rather than returning a response)
+goes to the server's output in this mode, not to its client.
 
 ## Database transactions
 
 Under PHP-FPM a request that leaves a transaction open loses it when its
-connection closes. Here the booted app keeps its connections, and Laravel
-counts the transactions open on each. So when a request ends, the driver
-rolls back, through Laravel, every transaction that is still open on the
-app's connections: the next request finds none, and Laravel counts none.
+connection closes. Here a connection outlives its request. In isolated mode
+the booted app keeps its connections, and Laravel counts the transactions
+open on each: when a request ends, the driver rolls back, through Laravel,
+every transaction that is still open on the app's connections. In fiber mode
+a transaction that a request left open is rolled back when its connection
+goes back to the pool, and the count that Laravel kept of it ends with the
+request's world. Either way the next request finds no transaction, and
+Laravel counts none.
 
 ## Streamed responses
 
@@ -177,7 +171,8 @@ app's connections: the next request finds none, and Laravel counts none.
 modes. This needs Cairo 0.6 or later; an older one sends them whole at the
 end. A stream holds its worker
 until it ends in isolated mode, and one of the thread's `--concurrency`
-places in fiber mode.
+places in fiber mode, where it stops at its next wait once its client has
+left.
 
 ## Reloading the code
 
@@ -225,6 +220,12 @@ ends it) and does not start with `--watch`.
 tests/fixture/setup.sh /tmp/octane-app
 CAIRO_OCTANE_TEST_APP=/tmp/octane-app CAIRO_BINARY=/path/to/cairo vendor/bin/phpunit
 ```
+
+CI runs them with the binary of a Cairo release, on each PHP that Cairo is
+released for. The suite of 47 of the most used Laravel packages, which asks
+each package's route for 32 users at once, is the runtime's:
+[its README](https://github.com/cairophp/laravel/tree/main/tests/packages)
+has what passed.
 
 ## License
 

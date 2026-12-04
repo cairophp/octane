@@ -11,6 +11,7 @@
     ],
     "require": {
         "php": "^8.2",
+        "cairophp/laravel": "^0.1",
         "laravel/framework": "^11.0|^12.0|^13.0",
         "laravel/octane": "^2.5",
         "symfony/process": "^7.0|^8.0"

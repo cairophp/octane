@@ -1,10 +1,9 @@
 <?php
 
 /**
- * What fiber mode cannot run: a file of functions included once, behind a
- * static property. Each app's world starts with that property as declared,
- * so the second app on a thread includes the file again, and PHP cannot
- * declare its functions twice.
+ * A file of functions included once, behind a static property, while the
+ * app boots. A thread boots its app once, in both modes, so PHP declares
+ * the functions once.
  */
 final class OctaneTestUnsafe
 {

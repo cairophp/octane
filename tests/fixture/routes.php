@@ -10,7 +10,7 @@ use Laravel\Octane\Facades\Octane;
 
 Route::get('/octane-test/hello', fn () => 'hello');
 
-// With CAIRO_OCTANE_TEST_UNSAFE the app does what fiber mode cannot run.
+// With CAIRO_OCTANE_TEST_UNSAFE the app declares functions once, behind a static.
 if (getenv('CAIRO_OCTANE_TEST_UNSAFE')) {
     require_once __DIR__ . '/Unsafe.php';
     OctaneTestUnsafe::load();
@@ -59,8 +59,8 @@ Route::get('/octane-test/transaction/state', function () {
     return $found;
 });
 
-// The thread that answers: a function's static is the thread's, whichever of
-// its apps runs the request, and a new thread starts without it.
+// The thread that answers: a function's static is the thread's, whichever
+// request runs, and a new thread starts without it.
 if (!function_exists('octane_test_thread')) {
     function octane_test_thread(): int
     {
