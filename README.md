@@ -14,7 +14,7 @@ extension, as with every Octane server. Isolated mode runs on Cairo 0.4 or
 later; `--detect-leaks` and serving `public/` from Go need Cairo 0.5. Fiber
 mode needs Cairo 0.12.0 or newer, and 0.12.1 or newer is the one to run: it
 has a fix for requests that are stopped at their timeout. The driver's tests
-run on Cairo 0.13.1.
+run on Cairo 0.13.2.
 
 [A Laravel app on Cairo, through Octane](https://cairophp.github.io/docs/docs.html#laravel)
 is a guide that takes a new app through both modes step by step, and
