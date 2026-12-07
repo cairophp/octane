@@ -218,6 +218,16 @@ ends it) and does not start with `--watch`.
 - HTTPS in the server itself (put Cairo behind a proxy that ends TLS, or use
   Cairo's own `server.php` with TLS).
 
+## Coding agents
+
+From Cairo 0.15.2, `cairo skills publish --laravel`, run in the app's
+directory, writes skills for coding agents (Claude Code, Codex, Copilot,
+Cursor, Gemini CLI and others) into `.agents/skills` and `.claude/skills`:
+Cairo's own, with its documentation, and one for Laravel on Cairo (this driver and `cairophp/laravel`), so an agent knows
+how to write code that runs well on it. The skills name the binary's
+release: run the command again after each upgrade of Cairo
+([`cairo skills publish`](https://cairophp.github.io/docs/docs.html#command-line--cairo-skills-publish)).
+
 ## Tests
 
 `tests/ServerTest.php` starts the server on a real Laravel app, in both modes:
