@@ -14,6 +14,8 @@ use Laravel\Octane\Octane;
 use Laravel\Octane\OctaneResponse;
 use Laravel\Octane\RequestContext;
 use Laravel\Octane\Worker;
+use ReflectionFunction;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 /**
@@ -32,6 +34,9 @@ final class CairoClient implements Client
 
     public function respond(RequestContext $context, OctaneResponse $response): void
     {
+        if ($response->response instanceof StreamedResponse) {
+            self::runGenerator($response->response);
+        }
         $out = Adapter::fromSymfony($response->response, $context['request'] ?? null);
         if ((string) $response->outputBuffer !== '') {
             $out = new Response($out->status, $out->headers, $response->outputBuffer . $out->body);
@@ -44,6 +49,25 @@ final class CairoClient implements Client
         $context['cairo.response'] = self::serverError(
             Octane::formatExceptionForClient($e, (bool) $app->make('config')->get('app.debug'))
         );
+    }
+
+    /**
+     * Under Octane, Laravel leaves a stream whose callback is a generator
+     * (`response()->stream(fn () => yield ...)`) to the server: the callback
+     * is called for its pieces, and each is sent when it is yielded.
+     */
+    private static function runGenerator(StreamedResponse $response): void
+    {
+        $pieces = $response->getCallback();
+        if ($pieces === null || !(new ReflectionFunction($pieces))->isGenerator()) {
+            return;
+        }
+        $response->setCallback(static function () use ($pieces): void {
+            foreach ($pieces() as $piece) {
+                echo $piece;
+                flush();
+            }
+        });
     }
 
     /** Runs one Cairo request through the Octane worker. */
