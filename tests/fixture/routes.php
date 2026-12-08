@@ -81,6 +81,14 @@ Route::get('/octane-test/stream', fn () => response()->stream(function () {
     usleep(300_000);
     echo 'part 2 for ' . (auth()->id() ?? 'nobody') . "\n";
 }, 200, ['Content-Type' => 'text/plain']));
+// Whether Laravel and packages see that Octane serves them.
+Route::get('/octane-test/flag', fn () => ['octane' => isset($_SERVER['LARAVEL_OCTANE'])]);
+// A stream whose callback is a generator: under Octane, Laravel leaves it to the server to run.
+Route::get('/octane-test/stream/generator', fn () => response()->stream(function () {
+    yield "part 1\n";
+    usleep(300_000);
+    yield 'part 2 for ' . (auth()->id() ?? 'nobody') . "\n";
+}, 200, ['Content-Type' => 'text/plain']));
 Route::get('/octane-test/events', fn () => response()->eventStream(function () {
     yield 'one';
     usleep(300_000);

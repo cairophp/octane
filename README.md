@@ -172,9 +172,9 @@ Laravel counts none.
 
 ## Streamed responses
 
-`response()->stream()`, `response()->eventStream()` and
-`response()->download()` reach the client while they are made, in both
-modes. This needs Cairo 0.6 or later; an older one sends them whole at the
+`response()->stream()`, also with a generator for its callback,
+`response()->eventStream()` and `response()->download()` reach the client
+while they are made, in both modes. This needs Cairo 0.6 or later; an older one sends them whole at the
 end. A stream holds its worker
 until it ends in isolated mode, and one of the thread's `--concurrency`
 places in fiber mode, where it stops at its next wait once its client has

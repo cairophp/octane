@@ -33,6 +33,7 @@ final class ServerTest extends TestCase
         self::assertSame('hello', $this->get('/octane-test/hello')[1]);
         self::assertSame("User-agent: *\n", $this->get('/robots.txt')[1], 'public/ files are served');
         self::assertSame(404, $this->get('/missing.css')[0], 'a missing file reaches Laravel');
+        self::assertSame(['octane' => true], $this->json('/octane-test/flag'), 'a request does not see Octane\'s flag in $_SERVER');
     }
 
     #[DataProvider('modes')]
@@ -61,6 +62,13 @@ final class ServerTest extends TestCase
         [$early, $body] = $this->timed('/octane-test/stream');
         self::assertSame("part 1\npart 2 for nobody\n", $body);
         self::assertLessThan(0.25, $early, 'the first part waited for the second');
+
+        if ($mode === 'isolated') {
+            // Fiber mode is the runtime's, whose own tests have this stream (cairophp/laravel).
+            [$early, $body] = $this->timed('/octane-test/stream/generator');
+            self::assertSame("part 1\npart 2 for nobody\n", $body, 'a generator stream sends what it yields');
+            self::assertLessThan(0.25, $early, 'the first piece waited for the second');
+        }
 
         [$early, $body] = $this->timed('/octane-test/events');
         self::assertStringStartsWith("event: update\ndata: one\n\nevent: update\ndata: two\n\n", $body);

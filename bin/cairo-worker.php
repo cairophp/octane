@@ -44,6 +44,10 @@ if (getenv('CAIRO_OCTANE_MODE') === 'fibers') {
 }
 
 $_ENV['APP_RUNNING_IN_CONSOLE'] = false;
+// Laravel and packages ask $_SERVER whether Octane serves them. Cairo makes $_SERVER anew for
+// each request, of the request and of what the thread put there itself: the environment, where
+// octane:cairo sets the flag, is getenv()'s alone.
+$_SERVER['LARAVEL_OCTANE'] = $_ENV['LARAVEL_OCTANE'] = 1;
 $app->threads((int) getenv('CAIRO_OCTANE_WORKERS') ?: 'auto');
 $app->concurrency('isolated');
 $maxRequests = getenv('CAIRO_OCTANE_MAX_REQUESTS');
