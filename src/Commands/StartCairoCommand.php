@@ -22,6 +22,8 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
                     {--max-requests=500 : The number of requests a thread serves before it is replaced}
                     {--mode= : isolated (one request per thread at a time, the default) or fibers}
                     {--concurrency=8 : In fiber mode, the requests each thread runs at once}
+                    {--max-queue-wait= : The seconds a request may wait for its turn before it gets a 503 (0: no limit)}
+                    {--stop-when-client-leaves : In fiber mode, stop a request at its next wait once its client is gone (isolated mode always does)}
                     {--detect-leaks : Log what a request changed and the requests after it see (development)}
                     {--watch : Reload the workers when a file of the application changes (development)}
                     {--binary= : The path to the cairo binary}';
@@ -72,6 +74,8 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
             'CAIRO_OCTANE_MODE' => $mode,
             'CAIRO_OCTANE_CONCURRENCY' => $this->option('concurrency'),
             'CAIRO_OCTANE_DETECT_LEAKS' => $this->option('detect-leaks') || config('octane.cairo.detect_leaks') ? '1' : '',
+            'CAIRO_OCTANE_MAX_QUEUE_WAIT' => (string) ($this->option('max-queue-wait') ?? config('octane.cairo.max_queue_wait', '')),
+            'CAIRO_OCTANE_STOP_WHEN_CLIENT_LEAVES' => $this->option('stop-when-client-leaves') || config('octane.cairo.stop_when_client_leaves') ? '1' : '',
             'CAIRO_OCTANE_PUBLIC_PATH' => public_path(),
             // In fiber mode the runtime (cairophp/laravel) serves, and bin/cairo-worker.php hands it these.
             'CAIRO_LARAVEL_TIMEOUT' => $timeout > 0 ? (string) $timeout : '',
