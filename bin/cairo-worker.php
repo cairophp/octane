@@ -9,13 +9,17 @@
 declare(strict_types=1);
 
 use Cairo\App;
+use Cairo\Context;
+use Cairo\Context\Canceled;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
 use Cairo\Laravel\Runtime;
+use Cairo\Laravel\Settings;
 use Cairo\Octane\AppStatics;
 use Cairo\Octane\CairoClient;
 use Cairo\Octane\CairoTaskDispatcher;
 use Cairo\Octane\OpenTransactions;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Laravel\Octane\ApplicationFactory;
 use Laravel\Octane\Contracts\DispatchesTasks;
 use Laravel\Octane\Worker;
@@ -30,11 +34,18 @@ if (getenv('CAIRO_OCTANE_MODE') === 'fibers') {
     // config/cairo.php: octane:cairo sets them, or a container that starts
     // this file itself.
     putenv('CAIRO_LARAVEL_THREADS=' . ((int) getenv('CAIRO_OCTANE_WORKERS') ?: 'auto'));
-    foreach (['HOST' => 'HOST', 'PORT' => 'PORT', 'CONCURRENCY' => 'IN_FLIGHT', 'MAX_REQUESTS' => 'MAX_REQUESTS', 'DETECT_LEAKS' => 'LEAKS'] as $octane => $runtime) {
+    $settings = ['HOST' => 'HOST', 'PORT' => 'PORT', 'CONCURRENCY' => 'IN_FLIGHT', 'MAX_REQUESTS' => 'MAX_REQUESTS', 'DETECT_LEAKS' => 'LEAKS',
+        'MAX_QUEUE_WAIT' => 'MAX_QUEUE_WAIT', 'STOP_WHEN_CLIENT_LEAVES' => 'STOP_WHEN_CLIENT_LEAVES'];
+    foreach ($settings as $octane => $runtime) {
         $value = getenv("CAIRO_OCTANE_{$octane}");
-        if ($value !== false && $value !== '') {
-            putenv("CAIRO_LARAVEL_{$runtime}={$value}");
+        if ($value === false || $value === '') {
+            continue;
         }
+        // A runtime that does not know a setting would serve without it, and say nothing.
+        if (!in_array("CAIRO_LARAVEL_{$runtime}", Settings::OPTIONS, true)) {
+            throw new RuntimeException('--' . strtolower(strtr($octane, '_', '-')) . ' needs cairophp/laravel 0.3.0 or newer');
+        }
+        putenv("CAIRO_LARAVEL_{$runtime}={$value}");
     }
     $runtime = Runtime::boot($basePath);
     // Octane::concurrently() asks the app for it: every world starts with it.
@@ -52,6 +63,13 @@ $app->threads((int) getenv('CAIRO_OCTANE_WORKERS') ?: 'auto');
 $app->concurrency('isolated');
 $maxRequests = getenv('CAIRO_OCTANE_MAX_REQUESTS');
 $app->maxRequests($maxRequests === false || $maxRequests === '' ? 500 : (int) $maxRequests);
+// Overload: a request that has waited this long for a free thread gets a 503, and is not run.
+if (($wait = (float) getenv('CAIRO_OCTANE_MAX_QUEUE_WAIT')) > 0) {
+    if (!method_exists($app, 'maxQueueWait')) {
+        throw new RuntimeException('--max-queue-wait needs Cairo 0.16.0 or later (App::maxQueueWait())');
+    }
+    $app->maxQueueWait($wait);
+}
 // Finds what an app keeps of a request in a static. Octane's sandbox sets
 // the app statics for each request, so they are not reported.
 if (getenv('CAIRO_OCTANE_DETECT_LEAKS')) {
@@ -69,6 +87,13 @@ if (($public = getenv('CAIRO_OCTANE_PUBLIC_PATH')) && method_exists($http, 'publ
 $client = new CairoClient();
 $worker = new Worker(new ApplicationFactory($basePath), $client);
 $worker->boot([DispatchesTasks::class => new CairoTaskDispatcher()]);
+// A request runs under its own context here, so its next wait ends once its client has left
+// (Cairo\Context\Canceled). That is no error of the app's: it stays out of Laravel's log while
+// the request's context says the client is gone, and only then.
+$handler = $worker->application()->make(ExceptionHandler::class);
+if (method_exists($handler, 'dontReportWhen')) {
+    $handler->dontReportWhen(static fn (Throwable $e): bool => $e instanceof Canceled && Context::current()->err() instanceof Canceled);
+}
 $http->fallback(static function (Request $req) use ($client, $worker): Response {
     try {
         return $client->handle($worker, $req);

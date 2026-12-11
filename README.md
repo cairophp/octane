@@ -30,6 +30,8 @@ on Cairo without Octane.
 | `--mode` | `isolated` | `isolated` or `fibers` (also `octane.cairo.mode` in `config/octane.php`) |
 | `--concurrency` | `8` | In fiber mode, the requests each PHP thread runs at once |
 | `--detect-leaks` | off | Log what a request leaves for the requests after it: in isolated mode the static properties in which the app keeps something of a request (`App::detectLeaks()`), in fiber mode what the runtime's leak watch finds (also `octane.cairo.detect_leaks`). For development |
+| `--max-queue-wait` | none | The seconds a request may wait for its turn before it gets a `503`, see [Overload](#overload) (also `octane.cairo.max_queue_wait`). Cairo 0.16 or newer |
+| `--stop-when-client-leaves` | off | In fiber mode, a request ends at its next wait once its client is gone, see [Overload](#overload) (also `octane.cairo.stop_when_client_leaves`) |
 | `--binary` | `cairo` on `PATH` | The Cairo binary |
 
 `--max-requests` (500 unless you say otherwise, 0 for never) is how many
@@ -157,6 +159,27 @@ A function's `static` variable, a global variable and what PHP has once for
 a thread (the time zone, an `ini_set()`) are shared by the requests of a
 thread. Output that a request `echo`es (rather than returning a response)
 goes to the server's output in this mode, not to its client.
+
+## Overload
+
+When more requests come than the threads can run, they wait: for a free
+thread in isolated mode, for one of a thread's `--concurrency` places in
+fiber mode. A waiting request costs no PHP memory, and one whose client left
+while it waited is never run.
+
+- From Cairo 0.16 on, once the request that has waited longest has waited
+  0.1 s, the newest goes first. Under overload the oldest request is the one
+  closest to its client's own timeout: served in order, every answer comes
+  too late, and the server works for nobody.
+- `--max-queue-wait=2` gives a request that has waited 2 seconds a `503` with
+  `Retry-After`, right then, and does not run it. Off unless you ask for it.
+- A request that already runs when its client leaves ends at its next wait
+  (a query, an HTTP call, a `sleep()`) with `Cairo\Context\Canceled`: always
+  in isolated mode, and in fiber mode with `--stop-when-client-leaves`. Its
+  open transaction is rolled back, `terminate()` runs, and nothing is logged
+  for it. Without the option, fiber mode runs such a request to its end, as
+  the runtime's [deadlines](https://github.com/cairophp/laravel#deadlines)
+  have it. Code that never waits runs to its end either way.
 
 ## Database transactions
 

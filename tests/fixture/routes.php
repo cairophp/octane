@@ -99,3 +99,33 @@ Route::get('/octane-test/download', fn () => response()->download(base_path('com
 // What app/ReloadProbe.php says, a file the reload tests write and change:
 // a worker keeps the class it loaded until it is replaced.
 Route::get('/octane-test/probe', fn () => class_exists(\App\ReloadProbe::class) ? \App\ReloadProbe::VALUE : 'none');
+
+// tests/OverloadTest.php: how far a request came, in a file the test reads.
+if (!function_exists('octane_test_note')) {
+    function octane_test_note(string $what): void
+    {
+        file_put_contents(storage_path('octane-test-notes'), $what . "\n", FILE_APPEND);
+    }
+}
+Route::get('/octane-test/notes', fn () => ['notes' => @file(storage_path('octane-test-notes'), FILE_IGNORE_NEW_LINES) ?: []]);
+Route::get('/octane-test/forget-notes', fn () => ['gone' => @unlink(storage_path('octane-test-notes'))]);
+// Waits (the next wait of a request whose client left), then goes on.
+Route::get('/octane-test/waits/{ms}', function (int $ms) {
+    octane_test_note('waits: start');
+    try {
+        usleep($ms * 1000);
+        octane_test_note('waits: after the wait');
+    } catch (Throwable $e) {
+        octane_test_note('waits: caught ' . $e::class);
+        throw $e;
+    }
+    return ['done' => true];
+});
+// Never waits: it holds its thread, or its place among the requests in flight.
+Route::get('/octane-test/spins/{ms}', function (int $ms) {
+    octane_test_note('spins: start');
+    for ($end = hrtime(true) + $ms * 1_000_000; hrtime(true) < $end;) {
+    }
+    octane_test_note('spins: end');
+    return ['done' => true];
+});
