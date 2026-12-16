@@ -10,3 +10,4 @@ composer config repositories.cairo-octane "{\"type\":\"path\",\"url\":\"$pkg\",\
 composer require laravel/octane cairophp/laravel-octane:@dev --no-interaction --quiet
 printf 'User-agent: *\n' > public/robots.txt
 printf "\nrequire '%s/tests/fixture/routes.php';\n" "$pkg" >> routes/web.php
+printf "<?php\n\nrequire '%s/tests/fixture/cairo-routes.php';\n" "$pkg" > routes/cairo.php

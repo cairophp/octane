@@ -37,6 +37,20 @@ final class ServerTest extends TestCase
     }
 
     #[DataProvider('modes')]
+    public function testGoAnswersARouteOfRoutesCairoPhp(string $mode): void
+    {
+        $binary = (string) getenv('CAIRO_BINARY');
+        if ($binary !== '' && !str_contains((new Process([$binary, 'funcs']))->mustRun()->getOutput(), 'geo.near')) {
+            self::markTestSkipped('the binary has no Go route geo.near (a build with the tag examplefuncs has it)');
+        }
+        $this->env = ['OCTANE_TEST_GO_ROUTE' => 'geo.near'];
+        $this->start($mode);
+        // geo.near has no stores in this server: its own answer, not Laravel's.
+        self::assertSame([503, "{\"error\":\"not_ready\"}\n"], $this->get('/octane-test/near/30.0444,31.2357'));
+        self::assertStringContainsString('is answered by routes/cairo.php in Go (geo.near)', self::$server?->getOutput() . self::$server?->getErrorOutput());
+    }
+
+    #[DataProvider('modes')]
     public function testStateDoesNotCarryOver(string $mode): void
     {
         $this->start($mode);

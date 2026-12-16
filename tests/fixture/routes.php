@@ -129,3 +129,7 @@ Route::get('/octane-test/spins/{ms}', function (int $ms) {
     octane_test_note('spins: end');
     return ['done' => true];
 });
+
+// A route that routes/cairo.php gives to Go when OCTANE_TEST_GO_ROUTE is set
+// (cairo-routes.php): Go answers it and Laravel's is never reached.
+Route::get('/octane-test/near/{point}', fn () => 'laravel');

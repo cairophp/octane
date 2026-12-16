@@ -181,6 +181,24 @@ while it waited is never run.
   the runtime's [deadlines](https://github.com/cairophp/laravel#deadlines)
   have it. Code that never waits runs to its end either way.
 
+## Routes in Go or Rust: routes/cairo.php
+
+The app's `routes/cairo.php` declares routes on Cairo's own HTTP server, beside
+Laravel's, in both modes (cairophp/laravel 0.5 or newer): each thread runs it
+with the server as `$http`. A route there can be answered by a handler in Go
+or Rust that is compiled into the cairo binary (Cairo 0.18 or newer), with no
+PHP, and the class names the language:
+
+```php
+$http->get('/api/v1/chirps', new Cairo\Http\GoRoute('chirps.feed'));
+$http->get('/api/v1/chirps/{chirp}', new Cairo\Http\RustRoute('chirps.show'));
+```
+
+Such a request never reaches Laravel or Octane: no middleware, session or
+authentication of the app runs for it, and a Laravel route with the same
+method and path is never reached (the server logs that as it starts). See
+the runtime's [routes/cairo.php](https://github.com/cairophp/laravel#routes-beside-laravels-routescairophp).
+
 ## Database transactions
 
 Under PHP-FPM a request that leaves a transaction open loses it when its

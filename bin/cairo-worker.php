@@ -13,6 +13,7 @@ use Cairo\Context;
 use Cairo\Context\Canceled;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Laravel\CairoRoutes;
 use Cairo\Laravel\Runtime;
 use Cairo\Laravel\Settings;
 use Cairo\Octane\AppStatics;
@@ -93,6 +94,13 @@ $worker->boot([DispatchesTasks::class => new CairoTaskDispatcher()]);
 $handler = $worker->application()->make(ExceptionHandler::class);
 if (method_exists($handler, 'dontReportWhen')) {
     $handler->dontReportWhen(static fn (Throwable $e): bool => $e instanceof Canceled && Context::current()->err() instanceof Canceled);
+}
+// The app's routes/cairo.php, as in fiber mode, where the runtime loads it.
+if (is_file($worker->application()->basePath('routes/cairo.php'))) {
+    if (!class_exists(CairoRoutes::class)) {
+        throw new RuntimeException('routes/cairo.php needs cairophp/laravel 0.5.0 or newer');
+    }
+    CairoRoutes::load($http, $worker->application());
 }
 $http->fallback(static function (Request $req) use ($client, $worker): Response {
     try {
