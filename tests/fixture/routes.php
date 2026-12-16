@@ -129,3 +129,7 @@ Route::get('/octane-test/spins/{ms}', function (int $ms) {
     octane_test_note('spins: end');
     return ['done' => true];
 });
+
+// A route that the test's routes/cairo.php has too: Cairo answers it there,
+// and Laravel's is never reached.
+Route::get('/octane-test/beside/{id}', fn () => 'laravel');

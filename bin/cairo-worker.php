@@ -13,6 +13,7 @@ use Cairo\Context;
 use Cairo\Context\Canceled;
 use Cairo\Http\Request;
 use Cairo\Http\Response;
+use Cairo\Laravel\CairoRoutes;
 use Cairo\Laravel\Runtime;
 use Cairo\Laravel\Settings;
 use Cairo\Octane\AppStatics;
@@ -28,6 +29,13 @@ $basePath = getenv('APP_BASE_PATH') ?: dirname(__DIR__, 4);
 require_once (getenv('COMPOSER_VENDOR_DIR') ?: $basePath . '/vendor') . '/autoload.php';
 
 $app = new App();
+
+// The app's routes/cairo.php is the runtime's to load, in both modes. A
+// runtime that does not know the file would serve without its routes, and
+// say nothing.
+if (is_file($basePath . '/routes/cairo.php') && !class_exists(CairoRoutes::class)) {
+    throw new RuntimeException('routes/cairo.php needs cairophp/laravel 0.5.0 or newer');
+}
 
 if (getenv('CAIRO_OCTANE_MODE') === 'fibers') {
     // Octane's options are the runtime's settings, and win over the app's
@@ -93,6 +101,10 @@ $worker->boot([DispatchesTasks::class => new CairoTaskDispatcher()]);
 $handler = $worker->application()->make(ExceptionHandler::class);
 if (method_exists($handler, 'dontReportWhen')) {
     $handler->dontReportWhen(static fn (Throwable $e): bool => $e instanceof Canceled && Context::current()->err() instanceof Canceled);
+}
+// The app's routes/cairo.php, as in fiber mode, where the runtime loads it.
+if (class_exists(CairoRoutes::class)) {
+    CairoRoutes::load($http, $worker->application());
 }
 $http->fallback(static function (Request $req) use ($client, $worker): Response {
     try {
