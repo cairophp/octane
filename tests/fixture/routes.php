@@ -130,6 +130,6 @@ Route::get('/octane-test/spins/{ms}', function (int $ms) {
     return ['done' => true];
 });
 
-// A route that routes/cairo.php gives to Go when OCTANE_TEST_GO_ROUTE is set
-// (cairo-routes.php): Go answers it and Laravel's is never reached.
-Route::get('/octane-test/near/{point}', fn () => 'laravel');
+// A route that the test's routes/cairo.php has too: Cairo answers it there,
+// and Laravel's is never reached.
+Route::get('/octane-test/beside/{id}', fn () => 'laravel');

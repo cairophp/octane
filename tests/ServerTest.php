@@ -36,18 +36,35 @@ final class ServerTest extends TestCase
         self::assertSame(['octane' => true], $this->json('/octane-test/flag'), 'a request does not see Octane\'s flag in $_SERVER');
     }
 
+    /**
+     * The app's routes/cairo.php declares routes on Cairo's server, in both
+     * modes: Cairo answers them, and a Laravel route of the same path is
+     * never reached, which the log says. With a runtime that does not know
+     * the file (before cairophp/laravel 0.5) the server does not start.
+     */
     #[DataProvider('modes')]
-    public function testGoAnswersARouteOfRoutesCairoPhp(string $mode): void
+    public function testRoutesCairoPhpIsServedBesideLaravel(string $mode): void
     {
-        $binary = (string) getenv('CAIRO_BINARY');
-        if ($binary !== '' && !str_contains((new Process([$binary, 'funcs']))->mustRun()->getOutput(), 'geo.near')) {
-            self::markTestSkipped('the binary has no Go route geo.near (a build with the tag examplefuncs has it)');
+        $app = getenv('CAIRO_OCTANE_TEST_APP');
+        $binary = getenv('CAIRO_BINARY');
+        if (!$app || !$binary) {
+            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
         }
-        $this->env = ['OCTANE_TEST_GO_ROUTE' => 'geo.near'];
+        copy(__DIR__ . '/fixture/cairo-routes.php', $app . '/routes/cairo.php');
+        if (!is_file($app . '/vendor/cairophp/laravel/src/CairoRoutes.php')) {
+            $server = new Process([PHP_BINARY, 'artisan', 'octane:cairo', '--port=' . self::freePort(), '--workers=1', "--mode={$mode}", "--binary={$binary}"], $app);
+            $server->setTimeout(30);
+            $server->run();
+            self::assertStringContainsString('routes/cairo.php needs cairophp/laravel 0.5.0', $server->getOutput() . $server->getErrorOutput());
+            return;
+        }
         $this->start($mode);
-        // geo.near has no stores in this server: its own answer, not Laravel's.
-        self::assertSame([503, "{\"error\":\"not_ready\"}\n"], $this->get('/octane-test/near/30.0444,31.2357'));
-        self::assertStringContainsString('is answered by routes/cairo.php in Go (geo.near)', self::$server?->getOutput() . self::$server?->getErrorOutput());
+        self::assertSame([200, 'cairo 7'], $this->get('/octane-test/beside/7'));
+        self::assertSame('hello', $this->get('/octane-test/hello')[1]);
+        self::assertStringContainsString(
+            'GET /octane-test/beside/{id} is answered by routes/cairo.php in PHP: the Laravel route of the same path',
+            self::$server?->getOutput() . self::$server?->getErrorOutput(),
+        );
     }
 
     #[DataProvider('modes')]
@@ -225,9 +242,10 @@ final class ServerTest extends TestCase
     {
         self::$server?->stop(10);
         self::$server = null;
-        $probe = getenv('CAIRO_OCTANE_TEST_APP') . '/app/ReloadProbe.php';
-        if (is_file($probe)) {
-            unlink($probe);
+        foreach (['/app/ReloadProbe.php', '/routes/cairo.php'] as $made) {
+            if (is_file($file = getenv('CAIRO_OCTANE_TEST_APP') . $made)) {
+                unlink($file);
+            }
         }
     }
 
