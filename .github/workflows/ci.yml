@@ -36,7 +36,7 @@ jobs:
       matrix:
         php: ["8.3", "8.4", "8.5", "8.6"]
     env:
-      CAIRO_VERSION: v0.13.2
+      CAIRO_VERSION: v0.18.0
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -64,6 +64,4 @@ jobs:
           tests/fixture/setup.sh "$RUNNER_TEMP/app"
           echo "CAIRO_OCTANE_TEST_APP=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
       # A test that skips here is a test that did not run.
-      # The test of an app's cairo.yml needs Cairo 0.18, which reads the
-      # file: it joins when CAIRO_VERSION does.
-      - run: vendor/bin/phpunit --fail-on-skipped --exclude-group cairo-yml
+      - run: vendor/bin/phpunit --fail-on-skipped
