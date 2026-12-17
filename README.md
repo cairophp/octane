@@ -199,6 +199,19 @@ authentication of the app runs for it, and a Laravel route with the same
 method and path is never reached (the server logs that as it starts). See
 the runtime's [routes/cairo.php](https://github.com/cairophp/laravel#routes-beside-laravels-routescairophp).
 
+## With a cairo.yml
+
+From Cairo 0.18 an app can keep its server settings in `cairo.yml` in its
+root (the [cairo CLI](https://github.com/cairophp/cli) writes one with
+`cairo init --laravel`), and `octane:cairo` serves from that directory, so
+Cairo reads it. In both modes the app is then served on the HTTP server the
+file declares: its `listen` is where the server is, and `--host` and
+`--port` are not used. What the file sets wins over Octane's options:
+`threads` over `--workers`, `limits.max_requests` over `--max-requests`,
+`app.mode`, `limits.max_queue_wait`, `diagnostics.detect_leaks` and the
+server's `public_dir`. In fiber mode the rest is the runtime's
+(cairophp/laravel), which reads the file the same way.
+
 ## Database transactions
 
 Under PHP-FPM a request that leaves a transaction open loses it when its

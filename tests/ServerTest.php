@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Cairo\Octane\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
@@ -65,6 +66,34 @@ final class ServerTest extends TestCase
             'GET /octane-test/beside/{id} is answered by routes/cairo.php in PHP: the Laravel route of the same path',
             self::$server?->getOutput() . self::$server?->getErrorOutput(),
         );
+    }
+
+    /**
+     * The app's cairo.yml (Cairo 0.18 and newer), in both modes: the app is
+     * served on the file's HTTP server, and what the file sets wins over
+     * Octane's options, which the App would otherwise refuse as set twice.
+     */
+    #[DataProvider('modes')]
+    #[Group('cairo-yml')]
+    public function testTheServerOfTheAppsCairoYml(string $mode): void
+    {
+        $app = getenv('CAIRO_OCTANE_TEST_APP');
+        if (!$app) {
+            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
+        }
+        $port = self::freePort();
+        file_put_contents($app . '/cairo.yml', <<<YAML
+            threads: 1
+            limits:
+              max_requests: 50
+            http:
+              - listen: "127.0.0.1:{$port}"
+                public_dir: public
+            YAML);
+        $this->startOn("http://127.0.0.1:{$port}", $mode, '--port=' . self::freePort(), '--max-requests=10');
+        self::assertSame('hello', $this->get('/octane-test/hello')[1]);
+        self::assertSame([200, "User-agent: *\n"], $this->get('/robots.txt'));
+        self::assertStringContainsString('the address of cairo.yml', (string) self::$server?->getOutput());
     }
 
     #[DataProvider('modes')]
@@ -242,7 +271,7 @@ final class ServerTest extends TestCase
     {
         self::$server?->stop(10);
         self::$server = null;
-        foreach (['/app/ReloadProbe.php', '/routes/cairo.php'] as $made) {
+        foreach (['/app/ReloadProbe.php', '/routes/cairo.php', '/cairo.yml'] as $made) {
             if (is_file($file = getenv('CAIRO_OCTANE_TEST_APP') . $made)) {
                 unlink($file);
             }
@@ -275,14 +304,20 @@ final class ServerTest extends TestCase
 
     private function start(string $mode, string ...$options): void
     {
+        $port = self::freePort();
+        $this->startOn("http://127.0.0.1:{$port}", $mode, "--port={$port}", ...$options);
+    }
+
+    /** Runs octane:cairo in $mode with $options and waits until $base answers. */
+    private function startOn(string $base, string $mode, string ...$options): void
+    {
         $app = getenv('CAIRO_OCTANE_TEST_APP');
         $binary = getenv('CAIRO_BINARY');
         if (!$app || !$binary) {
             self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
         }
-        $port = self::freePort();
-        self::$base = "http://127.0.0.1:{$port}";
-        self::$server = new Process([PHP_BINARY, 'artisan', 'octane:cairo', "--port={$port}", '--workers=1', "--mode={$mode}", "--binary={$binary}", ...$options], $app, $this->env);
+        self::$base = $base;
+        self::$server = new Process([PHP_BINARY, 'artisan', 'octane:cairo', '--workers=1', "--mode={$mode}", "--binary={$binary}", ...$options], $app, $this->env);
         self::$server->start();
         $this->waitForTheServer();
     }
