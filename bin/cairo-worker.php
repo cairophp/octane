@@ -28,7 +28,10 @@ use Laravel\Octane\Worker;
 $basePath = getenv('APP_BASE_PATH') ?: dirname(__DIR__, 4);
 require_once (getenv('COMPOSER_VENDOR_DIR') ?: $basePath . '/vendor') . '/autoload.php';
 
+// The App starts from the app's cairo.yml, when Cairo reads one (0.18): what
+// the file sets is the file's, and Octane's options set the rest.
 $app = new App();
+$inFile = static fn (object $what, string $setter): bool => method_exists($what, 'configured') && $what->configured($setter);
 
 // The app's routes/cairo.php is the runtime's to load, in both modes. A
 // runtime that does not know the file would serve without its routes, and
@@ -58,7 +61,7 @@ if (getenv('CAIRO_OCTANE_MODE') === 'fibers') {
     $runtime = Runtime::boot($basePath);
     // Octane::concurrently() asks the app for it: every world starts with it.
     $runtime->laravel()->instance(DispatchesTasks::class, new CairoTaskDispatcher());
-    $runtime->serve($app, $app->http($runtime->address()));
+    $runtime->serve($app, method_exists($runtime, 'http') ? $runtime->http($app) : $app->http($runtime->address()));
     return $app;
 }
 
@@ -67,12 +70,18 @@ $_ENV['APP_RUNNING_IN_CONSOLE'] = false;
 // each request, of the request and of what the thread put there itself: the environment, where
 // octane:cairo sets the flag, is getenv()'s alone.
 $_SERVER['LARAVEL_OCTANE'] = $_ENV['LARAVEL_OCTANE'] = 1;
-$app->threads((int) getenv('CAIRO_OCTANE_WORKERS') ?: 'auto');
-$app->concurrency('isolated');
-$maxRequests = getenv('CAIRO_OCTANE_MAX_REQUESTS');
-$app->maxRequests($maxRequests === false || $maxRequests === '' ? 500 : (int) $maxRequests);
+if (!$inFile($app, 'threads')) {
+    $app->threads((int) getenv('CAIRO_OCTANE_WORKERS') ?: 'auto');
+}
+if (!$inFile($app, 'concurrency')) {
+    $app->concurrency('isolated');
+}
+if (!$inFile($app, 'maxRequests')) {
+    $maxRequests = getenv('CAIRO_OCTANE_MAX_REQUESTS');
+    $app->maxRequests($maxRequests === false || $maxRequests === '' ? 500 : (int) $maxRequests);
+}
 // Overload: a request that has waited this long for a free thread gets a 503, and is not run.
-if (($wait = (float) getenv('CAIRO_OCTANE_MAX_QUEUE_WAIT')) > 0) {
+if (($wait = (float) getenv('CAIRO_OCTANE_MAX_QUEUE_WAIT')) > 0 && !$inFile($app, 'maxQueueWait')) {
     if (!method_exists($app, 'maxQueueWait')) {
         throw new RuntimeException('--max-queue-wait needs Cairo 0.16.0 or later (App::maxQueueWait())');
     }
@@ -80,15 +89,16 @@ if (($wait = (float) getenv('CAIRO_OCTANE_MAX_QUEUE_WAIT')) > 0) {
 }
 // Finds what an app keeps of a request in a static. Octane's sandbox sets
 // the app statics for each request, so they are not reported.
-if (getenv('CAIRO_OCTANE_DETECT_LEAKS')) {
+if (getenv('CAIRO_OCTANE_DETECT_LEAKS') && !$inFile($app, 'detectLeaks')) {
     if (!method_exists($app, 'detectLeaks')) {
         throw new RuntimeException('--detect-leaks needs Cairo 0.5 or later (App::detectLeaks())');
     }
     $app->detectLeaks(ignore: AppStatics::names());
 }
 
-$http = $app->http((getenv('CAIRO_OCTANE_HOST') ?: '127.0.0.1') . ':' . (getenv('CAIRO_OCTANE_PORT') ?: '8000'));
-if (($public = getenv('CAIRO_OCTANE_PUBLIC_PATH')) && method_exists($http, 'publicDir')) {
+// The HTTP server of cairo.yml says where it listens; Octane's --host and --port are for an app without one.
+$http = $inFile($app, 'http') ? $app->http() : $app->http((getenv('CAIRO_OCTANE_HOST') ?: '127.0.0.1') . ':' . (getenv('CAIRO_OCTANE_PORT') ?: '8000'));
+if (($public = getenv('CAIRO_OCTANE_PUBLIC_PATH')) && method_exists($http, 'publicDir') && !$inFile($http, 'publicDir')) {
     $http->publicDir($public);
 }
 

@@ -82,7 +82,9 @@ final class StartCairoCommand extends Command implements SignalableCommandInterf
         ], null, null);
         $this->server->start();
         $state->write($this->server->getPid() ?? 0, $host, (int) $port, $mode);
-        $this->components->info("Server running on http://{$host}:{$port} ({$mode} mode).");
+        // The server of an app's cairo.yml listens where the file says (Cairo 0.18 reads the file).
+        $on = is_file(base_path('cairo.yml')) ? 'the address of cairo.yml' : "http://{$host}:{$port}";
+        $this->components->info("Server running on {$on} ({$mode} mode).");
 
         try {
             foreach ($this->server as $output) {

@@ -64,4 +64,6 @@ jobs:
           tests/fixture/setup.sh "$RUNNER_TEMP/app"
           echo "CAIRO_OCTANE_TEST_APP=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
       # A test that skips here is a test that did not run.
-      - run: vendor/bin/phpunit --fail-on-skipped
+      # The test of an app's cairo.yml needs Cairo 0.18, which reads the
+      # file: it joins when CAIRO_VERSION does.
+      - run: vendor/bin/phpunit --fail-on-skipped --exclude-group cairo-yml
