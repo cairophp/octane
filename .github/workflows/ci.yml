@@ -66,21 +66,20 @@ jobs:
       # A test that skips here is a test that did not run.
       - run: vendor/bin/phpunit --fail-on-skipped
 
-  # DIAGNOSTIC, NOT FOR MERGE. Where the first byte of a streamed response
-  # goes on a hosted runner: the suite five times for each PHP, with the
-  # runtime's huge pages on and off, and the time of each timed request.
+  # DIAGNOSTIC, NOT FOR MERGE. The suite with the time to the first byte of
+  # every timed request, with the app's sessions in SQLite (a fresh Laravel
+  # app's) and in files, beside how long this runner's disk takes to sync.
   timing:
-    name: timing (PHP ${{ matrix.php }}, huge pages ${{ matrix.huge }}, ${{ matrix.n }})
+    name: timing (PHP ${{ matrix.php }}, sessions ${{ matrix.session }}, ${{ matrix.n }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         php: ["8.3", "8.4"]
-        huge: ["on", "off"]
-        n: [1, 2, 3, 4, 5]
+        session: ["database", "file"]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       CAIRO_VERSION: v0.18.0
-      CAIRO_HUGE_PAGES: ${{ matrix.huge }}
     steps:
       - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
@@ -102,28 +101,34 @@ jobs:
           echo "CAIRO_BINARY=$RUNNER_TEMP/cairo/$ASSET" >> "$GITHUB_ENV"
       - run: composer install --no-interaction --no-progress
       - name: A Laravel app with Octane and the driver
+        env:
+          SESSION: ${{ matrix.session }}
         run: |
           set -euo pipefail
           tests/fixture/setup.sh "$RUNNER_TEMP/app"
+          sed -i "s/^SESSION_DRIVER=.*/SESSION_DRIVER=$SESSION/" "$RUNNER_TEMP/app/.env"
+          grep '^SESSION_DRIVER=' "$RUNNER_TEMP/app/.env"
           echo "CAIRO_OCTANE_TEST_APP=$RUNNER_TEMP/app" >> "$GITHUB_ENV"
           echo "OCTANE_TIMINGS=$RUNNER_TEMP/timings.log" >> "$GITHUB_ENV"
-      - run: nproc; cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/shmem_enabled /sys/kernel/mm/transparent_hugepage/defrag; uname -r
+      - run: python3 .github/diag/fsync-probe.py "$RUNNER_TEMP/app/database"
       - run: vendor/bin/phpunit --fail-on-skipped
       - name: The timed requests
         if: always()
         run: cat "$OCTANE_TIMINGS"
+      - if: always()
+        run: python3 .github/diag/fsync-probe.py "$RUNNER_TEMP/app/database"
 
-  # DIAGNOSTIC, NOT FOR MERGE. One cold server under strace: when the
-  # runtime asks the kernel for huge pages (MADV_COLLAPSE) and how long each
-  # call takes, beside the first byte of three streamed responses.
+  # DIAGNOSTIC, NOT FOR MERGE. Cold servers under strace: the file syncs a
+  # request makes before its first byte, and how long each took.
   trace:
-    name: trace (PHP ${{ matrix.php }}, ${{ matrix.n }})
+    name: trace (PHP ${{ matrix.php }}, sessions ${{ matrix.session }}, ${{ matrix.n }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         php: ["8.3", "8.4"]
-        n: [1, 2, 3]
+        session: ["database", "file"]
+        n: [1, 2, 3, 4]
     env:
       CAIRO_VERSION: v0.18.0
     steps:
@@ -145,33 +150,19 @@ jobs:
           curl -fsSL --retry 3 -O "$from/$ASSET" -O "$from/SHA256SUMS"
           sha256sum --ignore-missing -c SHA256SUMS
           chmod +x "$ASSET"
-          printf '#!/usr/bin/env bash\nexec strace -f -tt -T -e trace=madvise -o "%s/strace.out" "%s/%s" "$@"\n' "$RUNNER_TEMP" "$RUNNER_TEMP/cairo" "$ASSET" > traced
+          printf '#!/usr/bin/env bash\nexec strace -f -ttt -T -e trace=fsync,fdatasync -o "%s/strace.out" "%s/%s" "$@"\n' "$RUNNER_TEMP" "$RUNNER_TEMP/cairo" "$ASSET" > traced
           chmod +x traced
           echo "CAIRO_BINARY=$RUNNER_TEMP/cairo/traced" >> "$GITHUB_ENV"
       - run: composer install --no-interaction --no-progress
       - name: A Laravel app with Octane and the driver
-        run: tests/fixture/setup.sh "$RUNNER_TEMP/app"
-      - name: A cold server, three streamed responses, three times
+        env:
+          SESSION: ${{ matrix.session }}
         run: |
-          set -uo pipefail
-          cd "$RUNNER_TEMP/app"
-          for round in 1 2 3; do
-            rm -f "$RUNNER_TEMP/strace.out"
-            php artisan octane:cairo --workers=1 --mode=isolated "--binary=$CAIRO_BINARY" --port=18931 > "$RUNNER_TEMP/server.log" 2>&1 &
-            for i in $(seq 1 300); do
-              curl -fs -o /dev/null http://127.0.0.1:18931/octane-test/hello && break
-              sleep 0.1
-            done
-            echo "round $round: ready at $(date +%T.%N)"
-            for path in stream stream/generator events; do
-              curl -s -o /dev/null -w "$path at $(date +%T.%N) first=%{time_starttransfer} total=%{time_total}\n" "http://127.0.0.1:18931/octane-test/$path"
-            done
-            sleep 6
-            pkill -f 'octane:cairo' || true
-            sleep 2
-            pkill -f 'linux-amd64 serve' || true
-            sleep 1
-            echo "MADV_COLLAPSE calls: $(grep -c MADV_COLLAPSE "$RUNNER_TEMP/strace.out")"
-            grep MADV_COLLAPSE "$RUNNER_TEMP/strace.out" | head -80
-          done
-
+          set -euo pipefail
+          tests/fixture/setup.sh "$RUNNER_TEMP/app"
+          sed -i "s/^SESSION_DRIVER=.*/SESSION_DRIVER=$SESSION/" "$RUNNER_TEMP/app/.env"
+          grep '^SESSION_DRIVER=' "$RUNNER_TEMP/app/.env"
+      - run: python3 .github/diag/fsync-probe.py "$RUNNER_TEMP/app/database"
+      - name: Cold servers, three streamed responses each
+        run: .github/diag/rounds.sh "$RUNNER_TEMP/app"
+      - run: python3 .github/diag/fsync-probe.py "$RUNNER_TEMP/app/database"
