@@ -25,7 +25,10 @@ for line in open(sys.argv[2], errors="replace"):
 for line in open(sys.argv[1]):
     mode, path, start, first, total = line.split()
     start, first, total = float(start), float(first), float(total)
-    inside = [s for at, s in syncs if start <= at <= start + first]
+    # The start was taken before curl began, so its first byte is a little
+    # later than start + first: the pieces are 300 ms apart, so 150 ms of
+    # slack takes in nothing of the next one.
+    inside = [s for at, s in syncs if start <= at <= start + first + 0.15]
     print("TIMED %s %s first=%.1fms syncs=%d sum=%.1fms max=%.1fms rest=%.1fms after_first=%.1fms" % (
         mode, path, first * 1000, len(inside), sum(inside) * 1000, max(inside, default=0) * 1000,
         (first - sum(inside)) * 1000, (total - first) * 1000))
