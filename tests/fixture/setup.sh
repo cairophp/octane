@@ -8,5 +8,11 @@ composer create-project laravel/laravel "$dir" --no-interaction --quiet
 cd "$dir"
 composer config repositories.cairo-octane "{\"type\":\"path\",\"url\":\"$pkg\",\"options\":{\"symlink\":true}}"
 composer require laravel/octane cairophp/laravel-octane:@dev --no-interaction --quiet
+# Sessions in files, not in SQLite as a fresh app has them: saving one there
+# syncs the disk four times before a response's first byte, and the tests
+# that bound a time would measure the machine's disk (a CI runner's syncs
+# take 100 ms and more now and then).
+sed -i 's/^SESSION_DRIVER=.*/SESSION_DRIVER=file/' .env
+grep -qx 'SESSION_DRIVER=file' .env
 printf 'User-agent: *\n' > public/robots.txt
 printf "\nrequire '%s/tests/fixture/routes.php';\n" "$pkg" >> routes/web.php
