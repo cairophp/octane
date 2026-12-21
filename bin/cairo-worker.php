@@ -40,7 +40,13 @@ if (is_file($basePath . '/routes/cairo.php') && !class_exists(CairoRoutes::class
     throw new RuntimeException('routes/cairo.php needs cairophp/laravel 0.5.0 or newer');
 }
 
-if (getenv('CAIRO_OCTANE_MODE') === 'fibers') {
+// The mode is the file's when cairo.yml sets app.mode, as everything else it
+// sets is, and Octane's --mode otherwise: a thread that runs several requests
+// at once is the runtime's, whose worlds keep them apart, never one Octane
+// worker's, which holds one request at a time.
+$fibers = $inFile($app, 'concurrency') ? !$app->isolated() : getenv('CAIRO_OCTANE_MODE') === 'fibers';
+
+if ($fibers) {
     // Octane's options are the runtime's settings, and win over the app's
     // config/cairo.php: octane:cairo sets them, or a container that starts
     // this file itself.
@@ -75,6 +81,9 @@ if (!$inFile($app, 'threads')) {
 }
 if (!$inFile($app, 'concurrency')) {
     $app->concurrency('isolated');
+}
+if (!$app->isolated()) {
+    throw new LogicException('an Octane worker runs one request at a time: the App must be in isolated or classic mode');
 }
 if (!$inFile($app, 'maxRequests')) {
     $maxRequests = getenv('CAIRO_OCTANE_MAX_REQUESTS');

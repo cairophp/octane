@@ -96,6 +96,48 @@ final class ServerTest extends TestCase
         self::assertStringContainsString('the address of cairo.yml', (string) self::$server?->getOutput());
     }
 
+    /**
+     * A cairo.yml that sets app.mode: fibers is served on the runtime's fiber path,
+     * whatever --mode says: eight requests at once on one thread each keep their own
+     * user, route, URL and query after a wait, and they overlap.
+     */
+    #[Group('cairo-yml')]
+    public function testAFileThatSaysFibersIsServedInFiberMode(): void
+    {
+        $app = getenv('CAIRO_OCTANE_TEST_APP');
+        if (!$app) {
+            self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
+        }
+        $port = self::freePort();
+        file_put_contents($app . '/cairo.yml', <<<YAML
+            threads: 1
+            app:
+              mode: fibers
+            http:
+              - listen: "127.0.0.1:{$port}"
+            YAML);
+        $this->startOn("http://127.0.0.1:{$port}", 'isolated', '--port=' . self::freePort());
+        $multi = curl_multi_init();
+        $handles = [];
+        for ($i = 1; $i <= 8; $i++) {
+            $handles[$i] = curl_init(self::$base . "/octane-test/mixed/{$i}");
+            curl_setopt($handles[$i], CURLOPT_RETURNTRANSFER, true);
+            curl_multi_add_handle($multi, $handles[$i]);
+        }
+        $start = microtime(true);
+        do {
+            curl_multi_exec($multi, $running);
+            curl_multi_select($multi, 0.1);
+        } while ($running > 0);
+        $took = microtime(true) - $start;
+        foreach ($handles as $i => $h) {
+            $out = json_decode((string) curl_multi_getcontent($h), true);
+            self::assertSame(['auth' => $i, 'route' => $i, 'url' => self::$base . "/octane-test/mixed/{$i}", 'db' => $i], $out, "request {$i} saw another request's state");
+        }
+        // Eight requests waiting 100 ms each on one thread: one at a time would take 0.8 s.
+        self::assertLessThan(0.6, $took, sprintf('took %.2fs: the requests did not overlap', $took));
+    }
+
     #[DataProvider('modes')]
     public function testStateDoesNotCarryOver(string $mode): void
     {
