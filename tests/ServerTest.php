@@ -18,6 +18,9 @@ final class ServerTest extends TestCase
 {
     private static ?Process $server = null;
     private static string $base = '';
+    private static float $t0 = 0.0;
+    private static float $tReady = 0.0;
+    private static string $modeNow = '';
     /** @var array<string, string> more environment for the server */
     private array $env = [];
 
@@ -359,9 +362,12 @@ final class ServerTest extends TestCase
             self::markTestSkipped('set CAIRO_OCTANE_TEST_APP (see tests/fixture/setup.sh) and CAIRO_BINARY');
         }
         self::$base = $base;
+        self::$t0 = microtime(true);
+        self::$modeNow = $mode;
         self::$server = new Process([PHP_BINARY, 'artisan', 'octane:cairo', '--workers=1', "--mode={$mode}", "--binary={$binary}", ...$options], $app, $this->env);
         self::$server->start();
         $this->waitForTheServer();
+        self::$tReady = microtime(true);
     }
 
     private function waitForTheServer(): void
@@ -401,6 +407,9 @@ final class ServerTest extends TestCase
             return strlen($piece);
         });
         curl_exec($h);
+        if ($log = getenv('OCTANE_TIMINGS')) {
+            file_put_contents($log, sprintf("%s %s early=%.4f sinceStart=%.3f sinceReady=%.3f boot=%.3f\n", self::$modeNow, $path, $early, $start - self::$t0, $start - self::$tReady, self::$tReady - self::$t0), FILE_APPEND);
+        }
         return [(float) $early, $body];
     }
 
