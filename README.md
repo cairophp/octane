@@ -209,8 +209,11 @@ file declares: its `listen` is where the server is, and `--host` and
 `--port` are not used. What the file sets wins over Octane's options:
 `threads` over `--workers`, `limits.max_requests` over `--max-requests`,
 `app.mode`, `limits.max_queue_wait`, `diagnostics.detect_leaks` and the
-server's `public_dir`. In fiber mode the rest is the runtime's
-(cairophp/laravel), which reads the file the same way.
+server's `public_dir`. The file's `app.mode` chooses the mode as `--mode`
+does: with `fibers` the app is served on the runtime's fiber path, a new
+world on the thread's app for each request, and with `isolated` or `classic`
+by an Octane worker, one request at a time. In fiber mode the rest is the
+runtime's (cairophp/laravel), which reads the file the same way.
 
 ## Database transactions
 
