@@ -35,15 +35,19 @@ Route::get('/octane-test/concurrently', function () {
 });
 Route::get('/octane-test/timeout', fn () => Octane::concurrently([function () { usleep(500_000); }], 100));
 
-// Requests running at once on one thread each keep their own state.
+// Requests running at once on one thread each keep their own state; each
+// says when its wait began and ended (hrtime, ns).
 Route::get('/octane-test/mixed/{id}', function (int $id) {
     auth()->setUser(new GenericUser(['id' => $id]));
+    $from = hrtime(true);
     usleep(100_000);
+    $to = hrtime(true);
     return [
         'auth' => auth()->id(),
         'route' => (int) Route::current()->parameter('id'),
         'url' => url()->current(),
         'db' => (int) DB::selectOne('select ? as id', [$id])->id,
+        'waited' => [$from, $to],
     ];
 });
 

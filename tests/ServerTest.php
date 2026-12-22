@@ -130,10 +130,14 @@ final class ServerTest extends TestCase
             curl_multi_select($multi, 0.1);
         } while ($running > 0);
         $took = microtime(true) - $start;
+        $waits = [];
         foreach ($handles as $i => $h) {
             $out = json_decode((string) curl_multi_getcontent($h), true);
+            $waits[] = $out['waited'] ?? null;
+            unset($out['waited']);
             self::assertSame(['auth' => $i, 'route' => $i, 'url' => self::$base . "/octane-test/mixed/{$i}", 'db' => $i], $out, "request {$i} saw another request's state");
         }
+        self::assertWaitsOverlap($waits);
         // Eight requests waiting 100 ms each on one thread: one at a time would take 0.8 s.
         self::assertLessThan(0.6, $took, sprintf('took %.2fs: the requests did not overlap', $took));
     }
@@ -161,20 +165,23 @@ final class ServerTest extends TestCase
     public function testStreamedResponsesArriveWhileTheyAreMade(string $mode): void
     {
         $this->start($mode);
-        [$early, $body] = $this->timed('/octane-test/stream');
+        [$early, $body, $gap] = $this->timed('/octane-test/stream');
         self::assertSame("part 1\npart 2 for nobody\n", $body);
         self::assertLessThan(0.25, $early, 'the first part waited for the second');
+        self::assertGreaterThan(0.2, $gap, 'the parts came together, not while the response was made');
 
         if ($mode === 'isolated') {
             // Fiber mode is the runtime's, whose own tests have this stream (cairophp/laravel).
-            [$early, $body] = $this->timed('/octane-test/stream/generator');
+            [$early, $body, $gap] = $this->timed('/octane-test/stream/generator');
             self::assertSame("part 1\npart 2 for nobody\n", $body, 'a generator stream sends what it yields');
             self::assertLessThan(0.25, $early, 'the first piece waited for the second');
+            self::assertGreaterThan(0.2, $gap, 'the pieces came together, not while the response was made');
         }
 
-        [$early, $body] = $this->timed('/octane-test/events');
+        [$early, $body, $gap] = $this->timed('/octane-test/events');
         self::assertStringStartsWith("event: update\ndata: one\n\nevent: update\ndata: two\n\n", $body);
         self::assertLessThan(0.25, $early, 'the first event waited for the second');
+        self::assertGreaterThan(0.2, $gap, 'the events came together, not while the response was made');
 
         $file = (string) file_get_contents(getenv('CAIRO_OCTANE_TEST_APP') . '/composer.json');
         self::assertSame([200, $file], $this->get('/octane-test/download'));
@@ -210,10 +217,14 @@ final class ServerTest extends TestCase
             curl_multi_select($multi, 0.1);
         } while ($running > 0);
         $took = microtime(true) - $start;
+        $waits = [];
         foreach ($handles as $i => $h) {
             $out = json_decode((string) curl_multi_getcontent($h), true);
+            $waits[] = $out['waited'] ?? null;
+            unset($out['waited']);
             self::assertSame(['auth' => $i, 'route' => $i, 'url' => self::$base . "/octane-test/mixed/{$i}", 'db' => $i], $out, "request {$i} saw another request's state");
         }
+        self::assertWaitsOverlap($waits);
         // 40 requests waiting 100 ms each, 8 at a time on one thread.
         self::assertLessThan(2.0, $took, sprintf('took %.2fs: requests did not overlap', $took));
         // Each request had a world of its own on the thread's app: none left the others anything.
@@ -388,20 +399,43 @@ final class ServerTest extends TestCase
         return [(int) curl_getinfo($h, CURLINFO_RESPONSE_CODE), $body];
     }
 
-    /** @return array{0: float, 1: string} the seconds until the body's first bytes, and the body */
+    /**
+     * @return array{0: float, 1: string, 2: float} the seconds until the body's first bytes, the body, and the
+     *   seconds from its first bytes to its last: the handler's wait between them when it is sent as it is made
+     */
     private function timed(string $path): array
     {
         $start = microtime(true);
         $early = null;
+        $last = null;
         $body = '';
         $h = curl_init(self::$base . $path);
-        curl_setopt($h, CURLOPT_WRITEFUNCTION, static function ($h, string $piece) use (&$early, &$body, $start): int {
-            $early ??= microtime(true) - $start;
+        curl_setopt($h, CURLOPT_WRITEFUNCTION, static function ($h, string $piece) use (&$early, &$last, &$body, $start): int {
+            $last = microtime(true) - $start;
+            $early ??= $last;
             $body .= $piece;
             return strlen($piece);
         });
         curl_exec($h);
-        return [(float) $early, $body];
+        return [(float) $early, $body, (float) $last - (float) $early];
+    }
+
+    /**
+     * At least two of the requests' waits (hrtime ns, [from, to]) were under way at once: a server that serves
+     * one request at a time never gives that, whatever its speed, and two is all that it takes to show it. More
+     * would count how many the server took up before the first wait ended, which depends on how fast it is.
+     *
+     * @param list<?array{0: int, 1: int}> $waits
+     */
+    private static function assertWaitsOverlap(array $waits): void
+    {
+        self::assertNotContains(null, $waits, 'a request did not say when it waited');
+        usort($waits, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+        $overlap = false;
+        for ($i = 1; $i < count($waits); $i++) {
+            $overlap = $overlap || $waits[$i][0] < $waits[$i - 1][1];
+        }
+        self::assertTrue($overlap, 'no two requests waited at once: they were served one after another');
     }
 
     /** @return array<string, mixed> */
