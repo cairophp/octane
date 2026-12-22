@@ -14,5 +14,9 @@ composer require laravel/octane cairophp/laravel-octane:@dev --no-interaction --
 # take 100 ms and more now and then).
 sed -i 's/^SESSION_DRIVER=.*/SESSION_DRIVER=file/' .env
 grep -qx 'SESSION_DRIVER=file' .env
+# No session cleanup by lottery: the file driver's walks the whole folder of
+# sessions inside whichever timed request draws it.
+sed -i "s/'lottery' => \[2, 100\]/'lottery' => [0, 100]/" config/session.php
+grep -q "'lottery' => \[0, 100\]" config/session.php
 printf 'User-agent: *\n' > public/robots.txt
 printf "\nrequire '%s/tests/fixture/routes.php';\n" "$pkg" >> routes/web.php
