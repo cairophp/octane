@@ -125,14 +125,18 @@ if (method_exists($handler, 'dontReportWhen')) {
 if (class_exists(CairoRoutes::class)) {
     CairoRoutes::load($http, $worker->application());
 }
-$http->fallback(static function (Request $req) use ($client, $worker): Response {
+// The event that a request has let go of its worker is Octane 2.24's: an older Octane has nobody to tell.
+$tellsReleased = method_exists($worker, 'operationReleased');
+$http->fallback(static function (Request $req) use ($client, $worker, $tellsReleased): Response {
     try {
         return $client->handle($worker, $req);
     } catch (Throwable $e) {
         report($e);
         return CairoClient::serverError('Internal Server Error');
     } finally {
-        $worker->operationReleased();
+        if ($tellsReleased) {
+            $worker->operationReleased();
+        }
         // Before the next request gets this app, as its connections would
         // close with the request under PHP-FPM.
         OpenTransactions::rollBack($worker);

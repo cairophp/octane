@@ -29,12 +29,18 @@ jobs:
   # The tests serve a real Laravel app through Octane's commands with the
   # cairo binary of a release, one for each PHP that Cairo is released for.
   server:
-    name: server (PHP ${{ matrix.php }})
+    name: server (PHP ${{ matrix.php }}${{ matrix.octane && format(', Octane {0}', matrix.octane) }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         php: ["8.3", "8.4", "8.5", "8.6"]
+        octane: [""] # the newest
+        include:
+          # An app that has not updated Octane: composer.json allows it.
+          - php: "8.3"
+            laravel: "^12.0"
+            octane: "2.15.0"
     env:
       CAIRO_VERSION: v0.19.0
     steps:
@@ -59,6 +65,12 @@ jobs:
           echo "CAIRO_BINARY=$RUNNER_TEMP/cairo/$ASSET" >> "$GITHUB_ENV"
       - run: composer install --no-interaction --no-progress
       - name: A Laravel app with Octane and the driver
+        env:
+          LARAVEL: ${{ matrix.laravel }}
+          OCTANE: ${{ matrix.octane }}
+          # Composer refuses a version with a security advisory, which every older Octane has: only
+          # the job that names one installs it.
+          COMPOSER_POLICY_ADVISORIES_BLOCK: ${{ matrix.octane && '0' || '1' }}
         run: |
           set -euo pipefail
           tests/fixture/setup.sh "$RUNNER_TEMP/app"
