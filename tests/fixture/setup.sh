@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # setup.sh DIR: a fresh Laravel app in DIR with this package and the test
-# routes, for tests/ServerTest.php (CAIRO_OCTANE_TEST_APP=DIR).
+# routes, for tests/ServerTest.php (CAIRO_OCTANE_TEST_APP=DIR). On the newest
+# Laravel and Octane, or on the versions that LARAVEL and OCTANE name.
 set -euo pipefail
 dir=$1
 pkg=$(cd "$(dirname "$0")/../.." && pwd)
-composer create-project laravel/laravel "$dir" --no-interaction --quiet
+composer create-project "laravel/laravel${LARAVEL:+:$LARAVEL}" "$dir" --no-interaction --quiet
 cd "$dir"
 composer config repositories.cairo-octane "{\"type\":\"path\",\"url\":\"$pkg\",\"options\":{\"symlink\":true}}"
-composer require laravel/octane cairophp/laravel-octane:@dev --no-interaction --quiet
+composer require "laravel/octane${OCTANE:+:$OCTANE}" cairophp/laravel-octane:@dev --with-all-dependencies --no-interaction --quiet
 # Sessions in files, not in SQLite as a fresh app has them: saving one there
 # syncs the disk four times before a response's first byte, and the tests
 # that bound a time would measure the machine's disk (a CI runner's syncs
