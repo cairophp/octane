@@ -68,6 +68,9 @@ jobs:
         env:
           LARAVEL: ${{ matrix.laravel }}
           OCTANE: ${{ matrix.octane }}
+          # Composer refuses a version with a security advisory, which every older Octane has: only
+          # the job that names one installs it.
+          COMPOSER_POLICY_ADVISORIES_BLOCK: ${{ matrix.octane && '0' || '1' }}
         run: |
           set -euo pipefail
           tests/fixture/setup.sh "$RUNNER_TEMP/app"
