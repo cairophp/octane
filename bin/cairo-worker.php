@@ -2,7 +2,7 @@
 
 // The server.php that `php artisan octane:cairo` gives to `cairo serve`.
 // Isolated mode: each PHP thread boots one Octane worker and runs one request
-// at a time, which gets a fresh sandbox of the booted app, as on FrankenPHP.
+// at a time, which gets a fresh sandbox of the booted app.
 // Fiber mode is the runtime's (cairophp/laravel): each thread boots one app
 // and runs several requests at once, each in a new world on that app.
 

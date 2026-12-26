@@ -43,22 +43,20 @@ that is replaced serves until the new one has booted your app, so no request
 waits for the boot.
 
 Files under `public/` are served by Cairo (Go) and every other path goes to
-Laravel, as with FrankenPHP's Caddy. PHP files and hidden files are never
-served.
+Laravel. PHP files and hidden files are never served.
 
 ## Isolated mode (the default)
 
 Each PHP thread boots your app once and runs one request at a time, and each
 request gets a fresh sandbox of the booted app, with Octane's listeners
-flushing state between requests: the same model as FrankenPHP, Swoole and
-RoadRunner under Octane. Requests wait in Cairo in one queue for the next
-free thread.
+flushing state between requests: the same model as Swoole and RoadRunner
+under Octane. Requests wait in Cairo in one queue for the next free thread.
 
 `Octane::concurrently()` runs its tasks at once, each in its own fiber of the
-request, so their I/O waits overlap (on FrankenPHP and RoadRunner they run
-one after another; on Swoole each goes to a task worker). Tasks see the
-request's app. Inside a request you can also use `Cairo\async()` and
-`Cairo\await()` directly.
+request, so their I/O waits overlap (on RoadRunner they run one after
+another; on Swoole each goes to a task worker). Tasks see the request's app.
+Inside a request you can also use `Cairo\async()` and `Cairo\await()`
+directly.
 
 ## Fiber mode
 
