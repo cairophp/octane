@@ -20,6 +20,7 @@ use Cairo\Octane\AppStatics;
 use Cairo\Octane\CairoClient;
 use Cairo\Octane\CairoTaskDispatcher;
 use Cairo\Octane\OpenTransactions;
+use Cairo\Octane\TaskConnections;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Laravel\Octane\ApplicationFactory;
 use Laravel\Octane\Contracts\DispatchesTasks;
@@ -114,6 +115,7 @@ if (($public = getenv('CAIRO_OCTANE_PUBLIC_PATH')) && method_exists($http, 'publ
 $client = new CairoClient();
 $worker = new Worker(new ApplicationFactory($basePath), $client);
 $worker->boot([DispatchesTasks::class => new CairoTaskDispatcher()]);
+TaskConnections::install($worker->application());
 // A request runs under its own context here, so its next wait ends once its client has left
 // (Cairo\Context\Canceled). That is no error of the app's: it stays out of Laravel's log while
 // the request's context says the client is gone, and only then.
