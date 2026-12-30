@@ -12,9 +12,9 @@ Put the `cairo` binary on your `PATH` or in the project root, or pass
 `--binary=/path/to/cairo` to `octane:cairo`. Octane's commands need the `pcntl`
 extension, as with every Octane server. Isolated mode runs on Cairo 0.4 or
 later; `--detect-leaks` and serving `public/` from Go need Cairo 0.5. Fiber
-mode needs Cairo 0.12.0 or newer, and 0.12.1 or newer is the one to run: it
-has a fix for requests that are stopped at their timeout. The driver's tests
-run on Cairo 0.19.0.
+mode needs Cairo 0.12.0 or newer, and 0.21.0 or newer is the one to run: in
+older versions, requests that wait at the same time could get each other's data
+from a few of PHP's functions. The driver's tests run on Cairo 0.21.0.
 
 [A Laravel app on Cairo, through Octane](https://cairophp.github.io/docs/docs.html#laravel)
 is a guide that takes a new app through both modes step by step, and
