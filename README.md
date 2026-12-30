@@ -63,7 +63,7 @@ transactions, from the connection pools of the runtime
 ([cairophp/laravel](https://github.com/cairophp/laravel#connection-pools)):
 a request keeps its connection until it ends, a task until it ends, and
 `pool` and `pool_max` of `config/cairo.php` set them up. This needs
-cairophp/laravel 0.6 or later. With an older one the tasks share the app's
+cairophp/laravel 0.5.2 or later. With an older one the tasks share the app's
 one connection, where a second query at once fails on MySQL and the
 transactions of two tasks are one: use `Concurrency::run()` for database work
 there. On SQLite the tasks always share the app's connection, so leave
@@ -98,7 +98,7 @@ What Octane gives an app is there as in isolated mode:
   `octane.listeners` are called. Octane's own listeners, which reset the app
   between two requests of a worker, are not: a new world has done that.
 - `Octane::concurrently()` runs its tasks at once, each in its own fiber of
-  the request. With cairophp/laravel 0.6 or later each has its own database
+  the request. With cairophp/laravel 0.5.2 or later each has its own database
   transactions too. With an older one two tasks in a transaction at once can
   lose rows without an error: use `Concurrency::run()` for them there.
 
